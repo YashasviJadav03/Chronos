@@ -1,0 +1,44 @@
+# Environment & secrets (never commit real credentials)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.jks
+credentials/
+secrets/
+
+# Java / Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+*.jar
+*.war
+*.ear
+hs_err_pid*
+replay_pid*
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+playwright-report/
+test-results/
+
+# Generated datasets, benchmarks & logs
+*.log
+benchmarks/results/
+benchmarks/raw/
+datasets/
+
+# IDEs & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
