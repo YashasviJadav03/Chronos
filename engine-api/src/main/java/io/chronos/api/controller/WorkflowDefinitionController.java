@@ -1,8 +1,11 @@
 package io.chronos.api.controller;
 
+import io.chronos.api.security.AuthPrincipal;
+import io.chronos.api.security.SecurityFilter;
 import io.chronos.core.model.WorkflowDefinition;
 import io.chronos.store.model.StoredDefinition;
 import io.chronos.store.service.WorkflowDefinitionService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,29 +33,39 @@ public class WorkflowDefinitionController {
     }
 
     @GetMapping
-    public List<StoredDefinition> list(@RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId) {
-        UUID effectiveTenant = tenantId != null ? tenantId : DEFAULT_TENANT_ID;
-        return service.list(effectiveTenant);
+    public List<StoredDefinition> list(
+            HttpServletRequest req,
+            @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId
+    ) {
+        return service.list(resolveTenant(req, tenantId));
     }
 
     @GetMapping("/{id}")
     public StoredDefinition getById(
+            HttpServletRequest req,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : DEFAULT_TENANT_ID;
-        return service.getById(effectiveTenant, id);
+        return service.getById(resolveTenant(req, tenantId), id);
     }
 
     @PostMapping
     public ResponseEntity<DefinitionResponse> register(
+            HttpServletRequest req,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @RequestBody WorkflowDefinition definition
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : DEFAULT_TENANT_ID;
-        StoredDefinition saved = service.register(effectiveTenant, definition);
+        StoredDefinition saved = service.register(resolveTenant(req, tenantId), definition);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new DefinitionResponse(saved.id(), saved.name(), saved.version(), saved.createdAt()));
+    }
+
+    public static UUID resolveTenant(HttpServletRequest req, UUID headerTenantId) {
+        AuthPrincipal p = (AuthPrincipal) req.getAttribute(SecurityFilter.ATTR_PRINCIPAL);
+        if (p != null) {
+            return p.tenantId();
+        }
+        return headerTenantId != null ? headerTenantId : DEFAULT_TENANT_ID;
     }
 
     public record DefinitionResponse(UUID id, String name, int version, Instant createdAt) {

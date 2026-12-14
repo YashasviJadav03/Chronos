@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package chronos.worker.v1;
+
+option java_multiple_files = true;
+option java_package = "io.chronos.proto.worker.v1";
+option java_outer_classname = "WorkerProto";
+
+service WorkerTransportService {
+  rpc ClaimTasks (ClaimTasksRequest) returns (ClaimTasksResponse);
+  rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse);
+  rpc CompleteTask (CompleteTaskRequest) returns (CompleteTaskResponse);
+  rpc FailTask (FailTaskRequest) returns (FailTaskResponse);
+}
+
+message ClaimTasksRequest {
+  string worker_id = 1;
+  repeated string types = 2;
+  int32 max_tasks = 3;
+}
+
+message ClaimedTaskProto {
+  string step_id = 1;
+  string run_id = 2;
+  string node_id = 3;
+  string node_type = 4;
+  string input_json = 5;
+  int64 fence = 6;
+  string lease_until = 7;
+  string effect_key = 8;
+}
+
+message ClaimTasksResponse {
+  repeated ClaimedTaskProto tasks = 1;
+}
+
+message HeartbeatRequest {
+  string step_id = 1;
+  int64 fence = 2;
+}
+
+message HeartbeatResponse {
+  bool ok = 1;
+}
+
+message CompleteTaskRequest {
+  string step_id = 1;
+  int64 fence = 2;
+  string result_json = 3;
+}
+
+message CompleteTaskResponse {
+  string result_json = 1;
+}
+
+message FailTaskRequest {
+  string step_id = 1;
+  int64 fence = 2;
+  string error_code = 3;
+  bool retryable = 4;
+}
+
+message FailTaskResponse {
+  bool ok = 1;
+}

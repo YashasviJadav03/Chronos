@@ -7,6 +7,7 @@ import io.chronos.store.model.RunPage;
 import io.chronos.store.model.StoredRun;
 import io.chronos.store.service.SagaAndSignalService;
 import io.chronos.store.service.WorkflowRunService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -45,11 +46,12 @@ public class WorkflowRunController {
 
     @PostMapping
     public ResponseEntity<StartRunResponse> startRun(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody StartRunRequest request
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         StoredRun run = service.startRun(
                 effectiveTenant,
                 request.definitionName(),
@@ -63,40 +65,44 @@ public class WorkflowRunController {
 
     @GetMapping
     public RunPage listRuns(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @RequestParam(required = false) RunStatus status,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         return service.listRuns(effectiveTenant, status, cursor, limit);
     }
 
     @GetMapping("/{id}")
     public RunDetail getRun(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         return service.getRun(effectiveTenant, id);
     }
 
     @GetMapping("/{id}/events")
     public List<WorkflowEvent> getEvents(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id,
             @RequestParam(defaultValue = "0") long afterSeq
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         return service.getEvents(effectiveTenant, id, afterSeq);
     }
 
     @GetMapping("/{id}/attempts")
     public List<Map<String, Object>> getAttempts(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         return service.getAttempts(effectiveTenant, id);
     }
 
@@ -159,32 +165,35 @@ public class WorkflowRunController {
 
     @PostMapping("/{id}/signals")
     public ResponseEntity<Void> sendSignal(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id,
             @Valid @RequestBody SignalRequest req
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         sagaService.sendSignal(effectiveTenant, id, req.signalName(), req.dedupeKey(), req.payload());
         return ResponseEntity.accepted().build();
     }
 
     @PostMapping("/{id}/cancel")
     public ResponseEntity<Map<String, Object>> cancelRun(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         RunStatus status = sagaService.cancelRun(effectiveTenant, id);
         return ResponseEntity.accepted().body(Map.of("runId", id, "status", status));
     }
 
     @PostMapping("/{id}/intervene")
     public ResponseEntity<Void> retryCompensation(
+            HttpServletRequest httpReq,
             @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
             @PathVariable UUID id,
             @Valid @RequestBody InterveneRequest req
     ) {
-        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        UUID effectiveTenant = WorkflowDefinitionController.resolveTenant(httpReq, tenantId);
         sagaService.retryFailedCompensation(effectiveTenant, id, req.nodeId());
         return ResponseEntity.accepted().build();
     }

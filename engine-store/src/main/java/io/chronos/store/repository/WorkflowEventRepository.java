@@ -34,6 +34,9 @@ public class WorkflowEventRepository {
     }
 
     public void appendAll(List<WorkflowEvent> events) {
+        if (events.isEmpty()) {
+            return;
+        }
         String sql = """
                 INSERT INTO workflow_event (run_id, seq, type, node_id, payload_json, occurred_at)
                 VALUES (:runId, :seq, :type, :nodeId, CAST(:payloadJson AS jsonb), :occurredAt)
@@ -48,6 +51,20 @@ public class WorkflowEventRepository {
         ).toArray(SqlParameterSource[]::new);
 
         jdbc.batchUpdate(sql, batch);
+
+        String outboxSql = """
+                INSERT INTO outbox (id, run_id, event_seq, topic, payload_json, created_at)
+                VALUES (:id, :runId, :seq, 'chronos.workflow.events', CAST(:payloadJson AS jsonb), :createdAt)
+                ON CONFLICT (run_id, event_seq, topic) DO NOTHING
+                """;
+        SqlParameterSource[] outboxBatch = events.stream().map(e -> new MapSqlParameterSource()
+                .addValue("id", UUID.randomUUID())
+                .addValue("runId", e.runId())
+                .addValue("seq", e.seq())
+                .addValue("payloadJson", json.toJson(e))
+                .addValue("createdAt", OffsetDateTime.ofInstant(e.occurredAt(), ZoneOffset.UTC))
+        ).toArray(SqlParameterSource[]::new);
+        jdbc.batchUpdate(outboxSql, outboxBatch);
     }
 
     public List<WorkflowEvent> findByRunIdAfterSeq(UUID runId, long afterSeq) {

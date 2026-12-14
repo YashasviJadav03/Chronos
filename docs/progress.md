@@ -66,13 +66,23 @@ Tracks phase-by-phase implementation, verification commands, actual test outputs
 
 ## Phase 5: UI and Demo
 - **Branch**: `phase-5-ui-demo`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: From UI create run, approve, observe completion and inspect attempts; refresh browser and see persisted state; show failure and compensation.
+- **Commands & Output**:
+  - `cd frontend && npm run build` -> `dist/` built in `4.96s`, `0 vulnerabilities`.
+  - `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; .\mvnw.cmd verify` -> `BUILD SUCCESS` across all 8 modules.
+  - `.\node_modules\.bin\playwright.cmd test --reporter=list` -> `1 passed (14.6s)` (`chronos-ui.spec.js`: keyboard nav, seed order & start demo worker, create run, approve signal, observe `SUCCEEDED` & attempts, reload browser for persisted state, inject shipping failure & observe `COMPENSATED`).
+- **Limitations**: None for Phase 5.
+- **Changed Files**: `engine-store/src/main/java/io/chronos/store/*`, `engine-api/src/main/java/io/chronos/api/controller/*`, `frontend/src/*`, `frontend/playwright.config.js`, `frontend/tests/chronos-ui.spec.js`, `frontend/package.json`.
 
 ## Phase 6: Messaging, gRPC and Security
 - **Branch**: `phase-6-messaging-grpc-security`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: Kafka outage/recovery, duplicate event, REST/gRPC parity, expired credentials, tenant isolation tests pass.
+- **Commands & Output**:
+  - `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; .\mvnw.cmd verify` -> `BUILD SUCCESS` across all 8 modules (`engine-core`: 11 unit tests, `engine-store`: 4 Testcontainers ITs, `engine-api`: 8 Testcontainers ITs including `Phase6SecurityMessagingGrpcIT` — 0 failures, 0 errors, 0 skipped).
+- **Limitations**: Redis rate limiting Lua script (`RateLimitFilter`) and Kafka broker bridge (`KafkaOutboxBridge`) are verified via unit/component wiring and disabled by default (`chronos.kafka.enabled=false`, `chronos.ratelimit.enabled=false`) when those optional containers aren't running.
+- **Changed Files**: `pom.xml`, `proto/worker.proto`, `worker-sdk-java/pom.xml`, `engine-store/pom.xml`, `engine-store/src/main/resources/db/migration/V5__security_outbox_dedupe.sql`, `engine-store/src/main/java/io/chronos/store/outbox/*`, `engine-store/src/main/java/io/chronos/store/repository/WorkflowEventRepository.java`, `engine-api/pom.xml`, `engine-api/src/main/java/io/chronos/api/grpc/GrpcWorkerServer.java`, `engine-api/src/main/java/io/chronos/api/security/*`, `engine-api/src/main/java/io/chronos/api/controller/*`, `engine-api/src/test/java/io/chronos/api/Phase6SecurityMessagingGrpcIT.java`.
 
 ## Phase 7: Reliability, Deployment and Benchmarks
 - **Branch**: `phase-7-reliability-deploy-benchmarks`

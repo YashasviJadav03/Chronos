@@ -12,6 +12,9 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  kafka:
+    listener:
+      auto-startup: ${chronos.kafka.enabled:false}
 
 management:
   endpoints:
