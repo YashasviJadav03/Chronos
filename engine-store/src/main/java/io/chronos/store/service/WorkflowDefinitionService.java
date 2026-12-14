@@ -25,4 +25,15 @@ public class WorkflowDefinitionService {
         validator.validateAndSort(definition);
         return repository.insert(UUID.randomUUID(), tenantId, definition, Instant.now());
     }
+
+    @Transactional(readOnly = true)
+    public java.util.List<StoredDefinition> list(UUID tenantId) {
+        return repository.listByTenant(tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public StoredDefinition getById(UUID tenantId, UUID id) {
+        return repository.findById(tenantId, id)
+                .orElseThrow(() -> new io.chronos.store.exception.ResourceNotFoundException("Definition not found: " + id));
+    }
 }

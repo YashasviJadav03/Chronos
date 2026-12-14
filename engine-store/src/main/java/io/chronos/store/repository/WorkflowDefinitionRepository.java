@@ -78,4 +78,14 @@ public class WorkflowDefinitionRepository {
                         .addValue("version", version),
                 rowMapper).stream().findFirst();
     }
+
+    public java.util.List<StoredDefinition> listByTenant(UUID tenantId) {
+        String sql = """
+                SELECT id, tenant_id, name, version, graph_json::text AS graph_json, created_at
+                FROM workflow_definition
+                WHERE tenant_id = :tenantId
+                ORDER BY created_at DESC, name ASC, version DESC
+                """;
+        return jdbc.query(sql, new MapSqlParameterSource("tenantId", tenantId), rowMapper);
+    }
 }

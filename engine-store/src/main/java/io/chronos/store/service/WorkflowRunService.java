@@ -194,4 +194,60 @@ public class WorkflowRunService {
                 .orElseThrow(() -> new ResourceNotFoundException("Workflow run not found: " + runId));
         return eventRepo.findByRunIdAfterSeq(runId, afterSeq);
     }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getAttempts(UUID tenantId, UUID runId) {
+        runRepo.findById(tenantId, runId)
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow run not found: " + runId));
+        return jdbc.query("""
+                SELECT ta.id, ta.step_id, sr.node_id, ta.attempt_no, ta.fence, ta.worker_id,
+                       ta.started_at, ta.ended_at, ta.outcome, ta.is_compensation,
+                       ta.error_json::text AS error_json
+                FROM task_attempt ta
+                JOIN step_run sr ON sr.id = ta.step_id
+                WHERE sr.run_id = :runId
+                ORDER BY ta.started_at ASC, ta.attempt_no ASC
+                """, new MapSqlParameterSource("runId", runId), (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", rs.getObject("id", UUID.class));
+            row.put("stepId", rs.getObject("step_id", UUID.class));
+            row.put("nodeId", rs.getString("node_id"));
+            row.put("attemptNo", rs.getInt("attempt_no"));
+            row.put("fence", rs.getLong("fence"));
+            row.put("workerId", rs.getString("worker_id"));
+            row.put("startedAt", rs.getObject("started_at", OffsetDateTime.class).toInstant());
+            OffsetDateTime ended = rs.getObject("ended_at", OffsetDateTime.class);
+            row.put("endedAt", ended == null ? null : ended.toInstant());
+            row.put("outcome", rs.getString("outcome"));
+            row.put("compensation", rs.getBoolean("is_compensation"));
+            String err = rs.getString("error_json");
+            row.put("error", err == null ? null : json.toMap(err));
+            return row;
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getOverview(UUID tenantId) {
+        Map<String, Object> counts = jdbc.queryForMap("""
+                SELECT
+                    COUNT(*) AS total_runs,
+                    COUNT(*) FILTER (WHERE status IN ('PENDING', 'RUNNING', 'COMPENSATING', 'CANCEL_REQUESTED')) AS active_runs,
+                    COUNT(*) FILTER (WHERE status = 'SUCCEEDED') AS succeeded_runs,
+                    COUNT(*) FILTER (WHERE status IN ('FAILED', 'COMPENSATION_FAILED')) AS failed_runs,
+                    COUNT(*) FILTER (WHERE status = 'COMPENSATED') AS compensated_runs,
+                    COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (
+                        ORDER BY EXTRACT(EPOCH FROM (updated_at - created_at)) * 1000
+                    ) FILTER (WHERE status IN ('SUCCEEDED', 'COMPENSATED', 'FAILED', 'CANCELLED', 'COMPENSATION_FAILED')), 0) AS p95_ms
+                FROM workflow_run
+                WHERE tenant_id = :tenantId
+                """, new MapSqlParameterSource("tenantId", tenantId));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("totalRuns", ((Number) counts.get("total_runs")).longValue());
+        out.put("activeRuns", ((Number) counts.get("active_runs")).longValue());
+        out.put("succeededRuns", ((Number) counts.get("succeeded_runs")).longValue());
+        out.put("failedRuns", ((Number) counts.get("failed_runs")).longValue());
+        out.put("compensatedRuns", ((Number) counts.get("compensated_runs")).longValue());
+        out.put("p95DurationMs", Math.round(((Number) counts.get("p95_ms")).doubleValue()));
+        return out;
+    }
 }
