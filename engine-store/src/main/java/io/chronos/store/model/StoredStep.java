@@ -11,6 +11,8 @@ public record StoredStep(
         UUID runId,
         String nodeId,
         String nodeType,
+        String compensateType,
+        Integer compensationOrder,
         StepStatus status,
         int attempt,
         int maxAttempts,
@@ -21,6 +23,7 @@ public record StoredStep(
         long fencingToken,
         Map<String, Object> result,
         String errorCode,
-        String effectKey
+        String effectKey,
+        String compensationEffectKey
 ) {
 }

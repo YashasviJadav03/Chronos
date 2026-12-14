@@ -27,11 +27,14 @@ public class StepRunRepository {
             OffsetDateTime availableAt = rs.getObject("available_at", OffsetDateTime.class);
             OffsetDateTime leaseUntil = rs.getObject("lease_until", OffsetDateTime.class);
             String resultStr = rs.getString("result_json");
+            Integer compOrder = rs.getObject("compensation_order", Integer.class);
             return new StoredStep(
                     rs.getObject("id", UUID.class),
                     rs.getObject("run_id", UUID.class),
                     rs.getString("node_id"),
                     rs.getString("node_type"),
+                    rs.getString("compensate_type"),
+                    compOrder,
                     StepStatus.valueOf(rs.getString("status")),
                     rs.getInt("attempt"),
                     rs.getInt("max_attempts"),
@@ -42,7 +45,8 @@ public class StepRunRepository {
                     rs.getLong("fencing_token"),
                     resultStr == null ? null : this.json.toMap(resultStr),
                     rs.getString("error_code"),
-                    rs.getString("effect_key")
+                    rs.getString("effect_key"),
+                    rs.getString("compensation_effect_key")
             );
         };
     }
@@ -50,14 +54,16 @@ public class StepRunRepository {
     public void insertAll(List<StoredStep> steps) {
         String sql = """
                 INSERT INTO step_run (
-                    id, run_id, node_id, node_type, status, attempt, max_attempts, priority,
+                    id, run_id, node_id, node_type, compensate_type, compensation_order,
+                    status, attempt, max_attempts, priority,
                     available_at, lease_until, lease_owner, fencing_token,
-                    result_json, error_code, effect_key
+                    result_json, error_code, effect_key, compensation_effect_key
                 )
                 VALUES (
-                    :id, :runId, :nodeId, :nodeType, :status, :attempt, :maxAttempts, :priority,
+                    :id, :runId, :nodeId, :nodeType, :compensateType, :compensationOrder,
+                    :status, :attempt, :maxAttempts, :priority,
                     :availableAt, :leaseUntil, :leaseOwner, :fencingToken,
-                    CAST(:resultJson AS jsonb), :errorCode, :effectKey
+                    CAST(:resultJson AS jsonb), :errorCode, :effectKey, :compensationEffectKey
                 )
                 """;
         SqlParameterSource[] batch = steps.stream().map(s -> new MapSqlParameterSource()
@@ -65,6 +71,8 @@ public class StepRunRepository {
                 .addValue("runId", s.runId())
                 .addValue("nodeId", s.nodeId())
                 .addValue("nodeType", s.nodeType())
+                .addValue("compensateType", s.compensateType())
+                .addValue("compensationOrder", s.compensationOrder())
                 .addValue("status", s.status().name())
                 .addValue("attempt", s.attempt())
                 .addValue("maxAttempts", s.maxAttempts())
@@ -76,6 +84,7 @@ public class StepRunRepository {
                 .addValue("resultJson", s.result() == null ? null : json.toJson(s.result()))
                 .addValue("errorCode", s.errorCode())
                 .addValue("effectKey", s.effectKey())
+                .addValue("compensationEffectKey", s.compensationEffectKey())
         ).toArray(SqlParameterSource[]::new);
 
         jdbc.batchUpdate(sql, batch);
@@ -83,9 +92,10 @@ public class StepRunRepository {
 
     public List<StoredStep> findByRunId(UUID runId) {
         String sql = """
-                SELECT id, run_id, node_id, node_type, status, attempt, max_attempts, priority,
+                SELECT id, run_id, node_id, node_type, compensate_type, compensation_order,
+                       status, attempt, max_attempts, priority,
                        available_at, lease_until, lease_owner, fencing_token,
-                       result_json::text AS result_json, error_code, effect_key
+                       result_json::text AS result_json, error_code, effect_key, compensation_effect_key
                 FROM step_run
                 WHERE run_id = :runId
                 ORDER BY node_id ASC

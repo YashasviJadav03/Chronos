@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,17 +82,35 @@ public class TaskExecutionService {
 
         upsertWorker(workerId, types, utcNow);
 
+        // Claim forward READY tasks OR next reverse-topological COMPENSATING tasks (when no forward LEASED steps remain)
         String selectSql = """
-                SELECT sr.id, sr.run_id
+                SELECT sr.id, sr.run_id, false AS is_comp
                 FROM step_run sr
                 JOIN workflow_run wr ON wr.id = sr.run_id
                 WHERE wr.status = 'RUNNING'
                   AND sr.status = 'READY'
                   AND sr.node_type IN (:types)
                   AND (sr.available_at IS NULL OR sr.available_at <= :now)
-                ORDER BY sr.priority DESC, sr.available_at ASC NULLS FIRST
+                UNION ALL
+                SELECT sr.id, sr.run_id, true AS is_comp
+                FROM step_run sr
+                JOIN workflow_run wr ON wr.id = sr.run_id
+                WHERE wr.status = 'COMPENSATING'
+                  AND sr.status = 'COMPENSATING'
+                  AND sr.lease_owner IS NULL
+                  AND sr.compensate_type IN (:types)
+                  AND (sr.available_at IS NULL OR sr.available_at <= :now)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM step_run inf
+                      WHERE inf.run_id = sr.run_id AND inf.status = 'LEASED'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM step_run higher
+                      WHERE higher.run_id = sr.run_id
+                        AND higher.status = 'COMPENSATING'
+                        AND higher.compensation_order > sr.compensation_order
+                  )
                 LIMIT :limit
-                FOR UPDATE OF sr SKIP LOCKED
                 """;
         List<Map<String, Object>> candidates = jdbc.queryForList(selectSql, new MapSqlParameterSource()
                 .addValue("types", types)
@@ -102,15 +121,21 @@ public class TaskExecutionService {
         for (Map<String, Object> row : candidates) {
             UUID stepId = (UUID) row.get("id");
             UUID runId = (UUID) row.get("run_id");
+            boolean isComp = Boolean.TRUE.equals(row.get("is_comp"));
 
-            // Lock run first for consistent lock ordering
             RunHeader runHeader = lockRun(runId);
-            if (runHeader.status() != RunStatus.RUNNING) {
-                continue;
-            }
             StoredStep step = lockStep(stepId);
-            if (step.status() != StepStatus.READY) {
-                continue;
+
+            if (!isComp) {
+                if (runHeader.status() != RunStatus.RUNNING || step.status() != StepStatus.READY) {
+                    continue;
+                }
+            } else {
+                if (runHeader.status() != RunStatus.COMPENSATING
+                        || step.status() != StepStatus.COMPENSATING
+                        || step.leaseOwner() != null) {
+                    continue;
+                }
             }
 
             int nextAttempt = step.attempt() + 1;
@@ -118,13 +143,14 @@ public class TaskExecutionService {
 
             jdbc.update("""
                     UPDATE step_run
-                    SET status = 'LEASED',
+                    SET status = :status,
                         attempt = :attempt,
                         fencing_token = :fence,
                         lease_owner = :workerId,
                         lease_until = :leaseUntil
                     WHERE id = :stepId
                     """, new MapSqlParameterSource()
+                    .addValue("status", isComp ? StepStatus.COMPENSATING.name() : StepStatus.LEASED.name())
                     .addValue("attempt", nextAttempt)
                     .addValue("fence", nextFence)
                     .addValue("workerId", workerId)
@@ -132,27 +158,34 @@ public class TaskExecutionService {
                     .addValue("stepId", stepId));
 
             jdbc.update("""
-                    INSERT INTO task_attempt (id, step_id, attempt_no, fence, worker_id, started_at)
-                    VALUES (:id, :stepId, :attemptNo, :fence, :workerId, :startedAt)
+                    INSERT INTO task_attempt (id, step_id, attempt_no, fence, worker_id, started_at, is_compensation)
+                    VALUES (:id, :stepId, :attemptNo, :fence, :workerId, :startedAt, :isComp)
                     """, new MapSqlParameterSource()
                     .addValue("id", UUID.randomUUID())
                     .addValue("stepId", stepId)
                     .addValue("attemptNo", nextAttempt)
                     .addValue("fence", nextFence)
                     .addValue("workerId", workerId)
-                    .addValue("startedAt", utcNow));
+                    .addValue("startedAt", utcNow)
+                    .addValue("isComp", isComp));
 
             long seq = runHeader.nextEventSeq();
             eventRepo.appendAll(List.of(new WorkflowEvent(
                     runId, seq, WorkflowEventType.STEP_LEASED, now, step.nodeId(),
-                    Map.of("workerId", workerId, "fence", nextFence, "attempt", nextAttempt)
+                    Map.of("workerId", workerId, "fence", nextFence, "attempt", nextAttempt, "compensation", isComp)
             )));
             updateRunSeq(runId, seq + 1, runHeader.status(), utcNow);
 
             Map<String, Object> stepInput = resolveStepInput(runHeader.definition(), step.nodeId(), runHeader.inputJson());
             claimed.add(new ClaimedTask(
-                    stepId, runId, step.nodeId(), step.nodeType(),
-                    stepInput, nextFence, leaseUntil, step.effectKey()
+                    stepId,
+                    runId,
+                    step.nodeId(),
+                    isComp ? step.compensateType() : step.nodeType(),
+                    stepInput,
+                    nextFence,
+                    leaseUntil,
+                    isComp ? step.compensationEffectKey() : step.effectKey()
             ));
         }
         return claimed;
@@ -165,7 +198,9 @@ public class TaskExecutionService {
         OffsetDateTime utcLeaseUntil = OffsetDateTime.ofInstant(now.plus(leaseDuration), ZoneOffset.UTC);
 
         StoredStep step = lockStep(stepId);
-        if (step.status() != StepStatus.LEASED || step.fencingToken() != fence) {
+        boolean activeForward = step.status() == StepStatus.LEASED;
+        boolean activeComp = step.status() == StepStatus.COMPENSATING && step.leaseOwner() != null;
+        if ((!activeForward && !activeComp) || step.fencingToken() != fence) {
             throw new ConflictingStateException("Stale or invalid fence for heartbeat on step " + stepId);
         }
         if (step.leaseUntil() != null && step.leaseUntil().isBefore(now)) {
@@ -175,7 +210,7 @@ public class TaskExecutionService {
         jdbc.update("""
                 UPDATE step_run
                 SET lease_until = :leaseUntil
-                WHERE id = :stepId AND status = 'LEASED' AND fencing_token = :fence
+                WHERE id = :stepId AND fencing_token = :fence
                 """, new MapSqlParameterSource()
                 .addValue("leaseUntil", utcLeaseUntil)
                 .addValue("stepId", stepId)
@@ -198,7 +233,8 @@ public class TaskExecutionService {
         StoredStep step = lockStep(stepId);
 
         // Idempotent repeat completion with same fence and identical result
-        if (step.status() == StepStatus.SUCCEEDED && step.fencingToken() == fence) {
+        if ((step.status() == StepStatus.SUCCEEDED || step.status() == StepStatus.COMPENSATED)
+                && step.fencingToken() == fence) {
             String incomingHash = json.sha256Canonical(safeResult);
             String existingHash = json.sha256Canonical(step.result() == null ? Map.of() : step.result());
             if (incomingHash.equals(existingHash)) {
@@ -207,23 +243,14 @@ public class TaskExecutionService {
             throw new ConflictingStateException("Step already completed with different result");
         }
 
-        if (step.status() != StepStatus.LEASED || step.fencingToken() != fence) {
-            throw new ConflictingStateException("Stale fence or step not LEASED: " + stepId);
+        boolean isComp = step.status() == StepStatus.COMPENSATING && step.leaseOwner() != null;
+        boolean isForward = step.status() == StepStatus.LEASED;
+        if ((!isForward && !isComp) || step.fencingToken() != fence) {
+            throw new ConflictingStateException("Stale fence or step not leased: " + stepId);
         }
         if (step.leaseUntil() != null && step.leaseUntil().isBefore(now)) {
             throw new ConflictingStateException("Lease expired before completion for step " + stepId);
         }
-
-        jdbc.update("""
-                UPDATE step_run
-                SET status = 'SUCCEEDED',
-                    result_json = CAST(:resultJson AS jsonb),
-                    lease_owner = NULL,
-                    lease_until = NULL
-                WHERE id = :stepId
-                """, new MapSqlParameterSource()
-                .addValue("resultJson", json.toJson(safeResult))
-                .addValue("stepId", stepId));
 
         jdbc.update("""
                 UPDATE task_attempt
@@ -236,56 +263,56 @@ public class TaskExecutionService {
 
         long seq = run.nextEventSeq();
         List<WorkflowEvent> events = new ArrayList<>();
+        RunStatus nextRunStatus = run.status();
+
+        if (isComp) {
+            jdbc.update("""
+                    UPDATE step_run
+                    SET status = 'COMPENSATED',
+                        lease_owner = NULL,
+                        lease_until = NULL
+                    WHERE id = :stepId
+                    """, new MapSqlParameterSource("stepId", stepId));
+
+            events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.STEP_COMPENSATED, now, step.nodeId(), Map.of()));
+
+            List<StoredStep> remainingComp = stepRepo.findByRunId(runId).stream()
+                    .filter(s -> s.status() == StepStatus.COMPENSATING)
+                    .toList();
+            if (remainingComp.isEmpty()) {
+                nextRunStatus = RunStatus.COMPENSATED;
+                events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.RUN_COMPENSATED, now, null, Map.of()));
+            }
+            eventRepo.appendAll(events);
+            updateRunSeq(runId, seq, nextRunStatus, utcNow);
+            return safeResult;
+        }
+
+        // Forward completion
+        jdbc.update("""
+                UPDATE step_run
+                SET status = 'SUCCEEDED',
+                    result_json = CAST(:resultJson AS jsonb),
+                    lease_owner = NULL,
+                    lease_until = NULL
+                WHERE id = :stepId
+                """, new MapSqlParameterSource()
+                .addValue("resultJson", json.toJson(safeResult))
+                .addValue("stepId", stepId));
+
         events.add(new WorkflowEvent(
                 runId, seq++, WorkflowEventType.STEP_SUCCEEDED, now, step.nodeId(),
                 Map.of("result", safeResult)
         ));
 
-        // Unlock downstream steps if run is still RUNNING
-        RunStatus nextRunStatus = run.status();
         if (run.status() == RunStatus.RUNNING) {
-            List<StoredStep> allSteps = stepRepo.findByRunId(runId);
-            Set<String> succeededNodes = allSteps.stream()
-                    .filter(s -> s.status() == StepStatus.SUCCEEDED)
-                    .map(StoredStep::nodeId)
-                    .collect(Collectors.toSet());
-            Map<String, WorkflowNode> nodeMap = run.definition().nodeMap();
-
-            for (StoredStep candidate : allSteps) {
-                if (candidate.status() != StepStatus.BLOCKED) {
-                    continue;
-                }
-                WorkflowNode node = nodeMap.get(candidate.nodeId());
-                if (node != null && succeededNodes.containsAll(node.dependsOn())) {
-                    StepStatus nextStepStatus;
-                    WorkflowEventType evType;
-                    if (node.isSignalWait()) {
-                        nextStepStatus = StepStatus.WAITING_SIGNAL;
-                        evType = WorkflowEventType.STEP_WAITING_SIGNAL;
-                    } else if (node.isTimerWait()) {
-                        nextStepStatus = StepStatus.WAITING_TIMER;
-                        evType = WorkflowEventType.STEP_WAITING_TIMER;
-                    } else {
-                        nextStepStatus = StepStatus.READY;
-                        evType = WorkflowEventType.STEP_READY;
-                    }
-                    jdbc.update("""
-                            UPDATE step_run
-                            SET status = :status, available_at = :availableAt
-                            WHERE id = :id
-                            """, new MapSqlParameterSource()
-                            .addValue("status", nextStepStatus.name())
-                            .addValue("availableAt", nextStepStatus == StepStatus.READY ? utcNow : null)
-                            .addValue("id", candidate.id()));
-                    events.add(new WorkflowEvent(runId, seq++, evType, now, candidate.nodeId(), Map.of()));
-                }
-            }
-
-            boolean allSucceeded = allSteps.stream().allMatch(s -> s.status() == StepStatus.SUCCEEDED);
-            if (allSucceeded) {
-                nextRunStatus = RunStatus.SUCCEEDED;
-                events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.RUN_SUCCEEDED, now, null, Map.of()));
-            }
+            OutcomeSeq outcome = unlockDownstreamAndMaybeComplete(run, seq, now, utcNow, events);
+            seq = outcome.nextSeq();
+            nextRunStatus = outcome.nextStatus();
+        } else if (run.status() == RunStatus.COMPENSATING || run.status() == RunStatus.CANCEL_REQUESTED) {
+            OutcomeSeq outcome = reconcileInFlight(run, seq, now, utcNow, events);
+            seq = outcome.nextSeq();
+            nextRunStatus = outcome.nextStatus();
         }
 
         eventRepo.appendAll(events);
@@ -302,8 +329,10 @@ public class TaskExecutionService {
         RunHeader run = lockRun(runId);
         StoredStep step = lockStep(stepId);
 
-        if (step.status() != StepStatus.LEASED || step.fencingToken() != fence) {
-            throw new ConflictingStateException("Stale fence or step not LEASED: " + stepId);
+        boolean activeForward = step.status() == StepStatus.LEASED;
+        boolean activeComp = step.status() == StepStatus.COMPENSATING && step.leaseOwner() != null;
+        if ((!activeForward && !activeComp) || step.fencingToken() != fence) {
+            throw new ConflictingStateException("Stale fence or step not leased: " + stepId);
         }
 
         jdbc.update("""
@@ -327,11 +356,12 @@ public class TaskExecutionService {
         OffsetDateTime utcNow = OffsetDateTime.ofInstant(now, ZoneOffset.UTC);
         int processed = 0;
 
-        // 1. Expired leases
+        // 1. Expired forward or compensation leases
         List<Map<String, Object>> expired = jdbc.queryForList("""
                 SELECT id, run_id
                 FROM step_run
-                WHERE status = 'LEASED' AND lease_until <= :now
+                WHERE (status = 'LEASED' OR (status = 'COMPENSATING' AND lease_owner IS NOT NULL))
+                  AND lease_until <= :now
                 LIMIT 50
                 FOR UPDATE SKIP LOCKED
                 """, new MapSqlParameterSource("now", utcNow));
@@ -341,7 +371,7 @@ public class TaskExecutionService {
             UUID runId = (UUID) row.get("run_id");
             RunHeader run = lockRun(runId);
             StoredStep step = lockStep(stepId);
-            if (step.status() != StepStatus.LEASED || step.leaseUntil() == null || step.leaseUntil().isAfter(now)) {
+            if (step.leaseUntil() == null || step.leaseUntil().isAfter(now)) {
                 continue;
             }
             jdbc.update("""
@@ -392,7 +422,176 @@ public class TaskExecutionService {
             processed++;
         }
 
+        // 3. Due persisted timers
+        List<Map<String, Object>> dueTimers = jdbc.queryForList("""
+                SELECT id, run_id, node_id
+                FROM timer
+                WHERE fired_at IS NULL AND due_at <= :now
+                LIMIT 50
+                FOR UPDATE SKIP LOCKED
+                """, new MapSqlParameterSource("now", utcNow));
+
+        for (Map<String, Object> row : dueTimers) {
+            UUID timerId = (UUID) row.get("id");
+            UUID runId = (UUID) row.get("run_id");
+            String nodeId = (String) row.get("node_id");
+
+            RunHeader run = lockRun(runId);
+            if (run.status() != RunStatus.RUNNING) {
+                continue;
+            }
+            StoredStep step = lockStepByNode(runId, nodeId);
+            if (step == null || step.status() != StepStatus.WAITING_TIMER) {
+                continue;
+            }
+
+            jdbc.update("UPDATE timer SET fired_at = :now WHERE id = :id",
+                    new MapSqlParameterSource("now", utcNow).addValue("id", timerId));
+            jdbc.update("""
+                    UPDATE step_run
+                    SET status = 'SUCCEEDED', result_json = '{"timerFired":true}'::jsonb
+                    WHERE id = :stepId
+                    """, new MapSqlParameterSource("stepId", step.id()));
+
+            long seq = run.nextEventSeq();
+            List<WorkflowEvent> events = new ArrayList<>();
+            events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.TIMER_FIRED, now, nodeId, Map.of()));
+            OutcomeSeq outcome = unlockDownstreamAndMaybeComplete(run, seq, now, utcNow, events);
+            eventRepo.appendAll(events);
+            updateRunSeq(runId, outcome.nextSeq(), outcome.nextStatus(), utcNow);
+            processed++;
+        }
+
         return processed;
+    }
+
+    OutcomeSeq unlockDownstreamAndMaybeComplete(
+            RunHeader run,
+            long seq,
+            Instant now,
+            OffsetDateTime utcNow,
+            List<WorkflowEvent> events
+    ) {
+        List<StoredStep> allSteps = stepRepo.findByRunId(run.id());
+        Set<String> succeededNodes = allSteps.stream()
+                .filter(s -> s.status() == StepStatus.SUCCEEDED)
+                .map(StoredStep::nodeId)
+                .collect(Collectors.toSet());
+        Map<String, WorkflowNode> nodeMap = run.definition().nodeMap();
+
+        boolean changed;
+        do {
+            changed = false;
+            for (StoredStep candidate : allSteps) {
+                if (candidate.status() != StepStatus.BLOCKED) {
+                    continue;
+                }
+                WorkflowNode node = nodeMap.get(candidate.nodeId());
+                if (node != null && succeededNodes.containsAll(node.dependsOn())) {
+                    if (node.isSignalWait()) {
+                        // Check if signal already arrived before wait
+                        Map<String, Object> preSignal = findSignalPayload(run.id(), node.signal());
+                        if (preSignal != null) {
+                            jdbc.update("""
+                                    UPDATE step_run
+                                    SET status = 'SUCCEEDED', result_json = CAST(:res AS jsonb)
+                                    WHERE id = :id
+                                    """, new MapSqlParameterSource()
+                                    .addValue("res", json.toJson(preSignal))
+                                    .addValue("id", candidate.id()));
+                            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_WAITING_SIGNAL, now, candidate.nodeId(), Map.of()));
+                            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.SIGNAL_RECEIVED, now, candidate.nodeId(), Map.of("result", preSignal)));
+                            succeededNodes.add(candidate.nodeId());
+                            changed = true;
+                        } else {
+                            jdbc.update("UPDATE step_run SET status = 'WAITING_SIGNAL' WHERE id = :id",
+                                    new MapSqlParameterSource("id", candidate.id()));
+                            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_WAITING_SIGNAL, now, candidate.nodeId(), Map.of()));
+                        }
+                    } else if (node.isTimerWait()) {
+                        Instant dueAt = now.plusSeconds(node.timerSeconds() != null ? node.timerSeconds() : 1);
+                        jdbc.update("UPDATE step_run SET status = 'WAITING_TIMER' WHERE id = :id",
+                                new MapSqlParameterSource("id", candidate.id()));
+                        jdbc.update("""
+                                INSERT INTO timer (id, run_id, node_id, due_at)
+                                VALUES (:id, :runId, :nodeId, :dueAt)
+                                """, new MapSqlParameterSource()
+                                .addValue("id", UUID.randomUUID())
+                                .addValue("runId", run.id())
+                                .addValue("nodeId", candidate.nodeId())
+                                .addValue("dueAt", OffsetDateTime.ofInstant(dueAt, ZoneOffset.UTC)));
+                        events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_WAITING_TIMER, now, candidate.nodeId(), Map.of("dueAt", dueAt.toString())));
+                    } else {
+                        jdbc.update("UPDATE step_run SET status = 'READY', available_at = :now WHERE id = :id",
+                                new MapSqlParameterSource("now", utcNow).addValue("id", candidate.id()));
+                        events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_READY, now, candidate.nodeId(), Map.of()));
+                    }
+                }
+            }
+            if (changed) {
+                allSteps = stepRepo.findByRunId(run.id());
+            }
+        } while (changed);
+
+        allSteps = stepRepo.findByRunId(run.id());
+        boolean allSucceeded = allSteps.stream().allMatch(s -> s.status() == StepStatus.SUCCEEDED);
+        RunStatus nextStatus = run.status();
+        if (allSucceeded) {
+            nextStatus = RunStatus.SUCCEEDED;
+            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_SUCCEEDED, now, null, Map.of()));
+        }
+        return new OutcomeSeq(seq, nextStatus);
+    }
+
+    OutcomeSeq reconcileInFlight(
+            RunHeader run,
+            long seq,
+            Instant now,
+            OffsetDateTime utcNow,
+            List<WorkflowEvent> events
+    ) {
+        List<StoredStep> allSteps = stepRepo.findByRunId(run.id());
+        boolean anyLeased = allSteps.stream().anyMatch(s -> s.status() == StepStatus.LEASED);
+        if (anyLeased) {
+            return new OutcomeSeq(seq, run.status());
+        }
+
+        List<StoredStep> compensable = allSteps.stream()
+                .filter(s -> s.status() == StepStatus.SUCCEEDED && s.compensateType() != null && !s.compensateType().isBlank())
+                .sorted(Comparator.comparingInt((StoredStep s) -> s.compensationOrder() == null ? 0 : s.compensationOrder()).reversed())
+                .toList();
+
+        if (compensable.isEmpty()) {
+            if (run.status() == RunStatus.CANCEL_REQUESTED) {
+                events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_CANCELLED, now, null, Map.of()));
+                return new OutcomeSeq(seq, RunStatus.CANCELLED);
+            }
+            if (run.status() == RunStatus.COMPENSATING) {
+                events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_COMPENSATED, now, null, Map.of()));
+                return new OutcomeSeq(seq, RunStatus.COMPENSATED);
+            }
+            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_FAILED, now, null, Map.of()));
+            return new OutcomeSeq(seq, RunStatus.FAILED);
+        }
+
+        if (run.status() != RunStatus.COMPENSATING) {
+            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.COMPENSATION_STARTED, now, null, Map.of()));
+        }
+        for (StoredStep s : compensable) {
+            jdbc.update("""
+                    UPDATE step_run
+                    SET status = 'COMPENSATING',
+                        attempt = 0,
+                        available_at = :now,
+                        lease_owner = NULL,
+                        lease_until = NULL
+                    WHERE id = :id
+                    """, new MapSqlParameterSource("now", utcNow).addValue("id", s.id()));
+            events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_COMPENSATING, now, s.nodeId(), Map.of(
+                    "compensateType", s.compensateType()
+            )));
+        }
+        return new OutcomeSeq(seq, RunStatus.COMPENSATING);
     }
 
     public List<WorkerInfo> listWorkers() {
@@ -423,6 +622,43 @@ public class TaskExecutionService {
         long seq = run.nextEventSeq();
         List<WorkflowEvent> events = new ArrayList<>();
         RunStatus nextRunStatus = run.status();
+
+        if (step.status() == StepStatus.COMPENSATING) {
+            if (retryable && step.attempt() < step.maxAttempts()) {
+                RetryPolicy policy = RetryPolicy.DEFAULT;
+                Instant availableAt = policy.computeAvailableAt(now, step.attempt(), ThreadLocalRandom.current().nextDouble());
+                jdbc.update("""
+                        UPDATE step_run
+                        SET available_at = :availableAt,
+                            lease_owner = NULL,
+                            lease_until = NULL,
+                            error_code = :errorCode
+                        WHERE id = :stepId
+                        """, new MapSqlParameterSource()
+                        .addValue("availableAt", OffsetDateTime.ofInstant(availableAt, ZoneOffset.UTC))
+                        .addValue("errorCode", errorCode)
+                        .addValue("stepId", step.id()));
+                events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_RETRY_SCHEDULED, now, step.nodeId(),
+                        Map.of("errorCode", errorCode == null ? "UNKNOWN" : errorCode, "compensation", true)));
+            } else {
+                jdbc.update("""
+                        UPDATE step_run
+                        SET status = 'COMPENSATION_FAILED',
+                            lease_owner = NULL,
+                            lease_until = NULL,
+                            error_code = :errorCode
+                        WHERE id = :stepId
+                        """, new MapSqlParameterSource().addValue("errorCode", errorCode).addValue("stepId", step.id()));
+                events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.STEP_COMPENSATION_FAILED, now, step.nodeId(),
+                        Map.of("errorCode", errorCode == null ? "UNKNOWN" : errorCode)));
+                nextRunStatus = RunStatus.COMPENSATION_FAILED;
+                events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_COMPENSATION_FAILED, now, null,
+                        Map.of("failedNode", step.nodeId(), "errorCode", errorCode == null ? "UNKNOWN" : errorCode)));
+            }
+            eventRepo.appendAll(events);
+            updateRunSeq(run.id(), seq, nextRunStatus, utcNow);
+            return;
+        }
 
         if (retryable && step.attempt() < step.maxAttempts()) {
             WorkflowNode node = run.definition().findNode(step.nodeId()).orElse(null);
@@ -463,17 +699,43 @@ public class TaskExecutionService {
                     Map.of("errorCode", errorCode == null ? "UNKNOWN" : errorCode)
             ));
 
-            if (run.status() == RunStatus.RUNNING) {
-                nextRunStatus = RunStatus.FAILED;
-                events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_FAILED, now, null, Map.of(
-                        "failedNode", step.nodeId(),
-                        "errorCode", errorCode == null ? "UNKNOWN" : errorCode
-                )));
+            if (run.status() == RunStatus.RUNNING || run.status() == RunStatus.CANCEL_REQUESTED || run.status() == RunStatus.COMPENSATING) {
+                List<StoredStep> allSteps = stepRepo.findByRunId(run.id());
+                boolean hasCompensable = allSteps.stream()
+                        .anyMatch(s -> s.status() == StepStatus.SUCCEEDED && s.compensateType() != null && !s.compensateType().isBlank());
+                boolean hasLeased = allSteps.stream().anyMatch(s -> s.status() == StepStatus.LEASED);
+                if (hasCompensable || hasLeased) {
+                    if (run.status() != RunStatus.COMPENSATING) {
+                        events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.COMPENSATION_STARTED, now, null, Map.of(
+                                "reason", step.nodeId() + ":" + (errorCode == null ? "UNKNOWN" : errorCode)
+                        )));
+                        run = new RunHeader(run.id(), RunStatus.COMPENSATING, seq, run.inputJson(), run.definition());
+                    }
+                    OutcomeSeq outcome = reconcileInFlight(run, seq, now, utcNow, events);
+                    seq = outcome.nextSeq();
+                    nextRunStatus = outcome.nextStatus();
+                } else {
+                    nextRunStatus = RunStatus.FAILED;
+                    events.add(new WorkflowEvent(run.id(), seq++, WorkflowEventType.RUN_FAILED, now, null, Map.of(
+                            "failedNode", step.nodeId(),
+                            "errorCode", errorCode == null ? "UNKNOWN" : errorCode
+                    )));
+                }
             }
         }
 
         eventRepo.appendAll(events);
         updateRunSeq(run.id(), seq, nextRunStatus, utcNow);
+    }
+
+    private Map<String, Object> findSignalPayload(UUID runId, String signalName) {
+        List<String> rows = jdbc.queryForList("""
+                SELECT payload_json::text FROM signal
+                WHERE run_id = :runId AND signal_name = :signalName
+                ORDER BY received_at ASC
+                LIMIT 1
+                """, new MapSqlParameterSource("runId", runId).addValue("signalName", signalName), String.class);
+        return rows.isEmpty() ? null : json.toMap(rows.get(0));
     }
 
     private void upsertWorker(String workerId, List<String> types, OffsetDateTime utcNow) {
@@ -498,7 +760,7 @@ public class TaskExecutionService {
         return ids.get(0);
     }
 
-    private RunHeader lockRun(UUID runId) {
+    RunHeader lockRun(UUID runId) {
         List<RunHeader> rows = jdbc.query("""
                 SELECT wr.id, wr.status, wr.next_event_seq, wr.input_json::text AS input_json,
                        wd.graph_json::text AS graph_json
@@ -519,43 +781,62 @@ public class TaskExecutionService {
         return rows.get(0);
     }
 
-    private StoredStep lockStep(UUID stepId) {
+    StoredStep lockStep(UUID stepId) {
         List<StoredStep> rows = jdbc.query("""
-                SELECT id, run_id, node_id, node_type, status, attempt, max_attempts, priority,
+                SELECT id, run_id, node_id, node_type, compensate_type, compensation_order,
+                       status, attempt, max_attempts, priority,
                        available_at, lease_until, lease_owner, fencing_token,
-                       result_json::text AS result_json, error_code, effect_key
+                       result_json::text AS result_json, error_code, effect_key, compensation_effect_key
                 FROM step_run
                 WHERE id = :id
                 FOR UPDATE
-                """, new MapSqlParameterSource("id", stepId), (rs, rowNum) -> {
-            OffsetDateTime availableAt = rs.getObject("available_at", OffsetDateTime.class);
-            OffsetDateTime leaseUntil = rs.getObject("lease_until", OffsetDateTime.class);
-            String resultStr = rs.getString("result_json");
-            return new StoredStep(
-                    rs.getObject("id", UUID.class),
-                    rs.getObject("run_id", UUID.class),
-                    rs.getString("node_id"),
-                    rs.getString("node_type"),
-                    StepStatus.valueOf(rs.getString("status")),
-                    rs.getInt("attempt"),
-                    rs.getInt("max_attempts"),
-                    rs.getInt("priority"),
-                    availableAt == null ? null : availableAt.toInstant(),
-                    leaseUntil == null ? null : leaseUntil.toInstant(),
-                    rs.getString("lease_owner"),
-                    rs.getLong("fencing_token"),
-                    resultStr == null ? null : json.toMap(resultStr),
-                    rs.getString("error_code"),
-                    rs.getString("effect_key")
-            );
-        });
+                """, new MapSqlParameterSource("id", stepId), (rs, rowNum) -> mapStep(rs));
         if (rows.isEmpty()) {
             throw new ResourceNotFoundException("Step not found: " + stepId);
         }
         return rows.get(0);
     }
 
-    private void updateRunSeq(UUID runId, long nextSeq, RunStatus status, OffsetDateTime utcNow) {
+    private StoredStep lockStepByNode(UUID runId, String nodeId) {
+        List<StoredStep> rows = jdbc.query("""
+                SELECT id, run_id, node_id, node_type, compensate_type, compensation_order,
+                       status, attempt, max_attempts, priority,
+                       available_at, lease_until, lease_owner, fencing_token,
+                       result_json::text AS result_json, error_code, effect_key, compensation_effect_key
+                FROM step_run
+                WHERE run_id = :runId AND node_id = :nodeId
+                FOR UPDATE
+                """, new MapSqlParameterSource("runId", runId).addValue("nodeId", nodeId), (rs, rowNum) -> mapStep(rs));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private StoredStep mapStep(java.sql.ResultSet rs) throws java.sql.SQLException {
+        OffsetDateTime availableAt = rs.getObject("available_at", OffsetDateTime.class);
+        OffsetDateTime leaseUntil = rs.getObject("lease_until", OffsetDateTime.class);
+        String resultStr = rs.getString("result_json");
+        return new StoredStep(
+                rs.getObject("id", UUID.class),
+                rs.getObject("run_id", UUID.class),
+                rs.getString("node_id"),
+                rs.getString("node_type"),
+                rs.getString("compensate_type"),
+                rs.getObject("compensation_order", Integer.class),
+                StepStatus.valueOf(rs.getString("status")),
+                rs.getInt("attempt"),
+                rs.getInt("max_attempts"),
+                rs.getInt("priority"),
+                availableAt == null ? null : availableAt.toInstant(),
+                leaseUntil == null ? null : leaseUntil.toInstant(),
+                rs.getString("lease_owner"),
+                rs.getLong("fencing_token"),
+                resultStr == null ? null : json.toMap(resultStr),
+                rs.getString("error_code"),
+                rs.getString("effect_key"),
+                rs.getString("compensation_effect_key")
+        );
+    }
+
+    void updateRunSeq(UUID runId, long nextSeq, RunStatus status, OffsetDateTime utcNow) {
         jdbc.update("""
                 UPDATE workflow_run
                 SET next_event_seq = :nextSeq,
@@ -591,12 +872,15 @@ public class TaskExecutionService {
         }
     }
 
-    private record RunHeader(
+    record RunHeader(
             UUID id,
             RunStatus status,
             long nextEventSeq,
             String inputJson,
             WorkflowDefinition definition
     ) {
+    }
+
+    record OutcomeSeq(long nextSeq, RunStatus nextStatus) {
     }
 }

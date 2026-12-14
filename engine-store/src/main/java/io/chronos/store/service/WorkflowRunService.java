@@ -1,5 +1,6 @@
 package io.chronos.store.service;
 
+import io.chronos.core.dag.DagValidator;
 import io.chronos.core.event.WorkflowEvent;
 import io.chronos.core.event.WorkflowEventType;
 import io.chronos.core.model.RunStatus;
@@ -21,11 +22,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 @Service
 public class WorkflowRunService {
@@ -34,19 +41,23 @@ public class WorkflowRunService {
     private final WorkflowRunRepository runRepo;
     private final StepRunRepository stepRepo;
     private final WorkflowEventRepository eventRepo;
+    private final NamedParameterJdbcTemplate jdbc;
     private final JsonSupport json;
+    private final DagValidator dagValidator = new DagValidator();
 
     public WorkflowRunService(
             WorkflowDefinitionRepository definitionRepo,
             WorkflowRunRepository runRepo,
             StepRunRepository stepRepo,
             WorkflowEventRepository eventRepo,
+            NamedParameterJdbcTemplate jdbc,
             JsonSupport json
     ) {
         this.definitionRepo = definitionRepo;
         this.runRepo = runRepo;
         this.stepRepo = stepRepo;
         this.eventRepo = eventRepo;
+        this.jdbc = jdbc;
         this.json = json;
     }
 
@@ -75,8 +86,15 @@ public class WorkflowRunService {
         UUID runId = UUID.randomUUID();
         Instant now = Instant.now();
 
+        List<String> topoOrder = dagValidator.validateAndSort(def.definition());
+        Map<String, Integer> topoIndex = new HashMap<>();
+        for (int i = 0; i < topoOrder.size(); i++) {
+            topoIndex.put(topoOrder.get(i), i);
+        }
+
         List<StoredStep> steps = new ArrayList<>();
         List<WorkflowEvent> events = new ArrayList<>();
+        List<Map<String, Object>> pendingTimers = new ArrayList<>();
         long seq = 1L;
         events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.RUN_CREATED, now, null, Map.of(
                 "definitionName", def.name(),
@@ -94,17 +112,22 @@ public class WorkflowRunService {
                 events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.STEP_WAITING_SIGNAL, now, node.id(), Map.of()));
             } else if (node.isTimerWait()) {
                 status = StepStatus.WAITING_TIMER;
-                events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.STEP_WAITING_TIMER, now, node.id(), Map.of()));
+                Instant dueAt = now.plusSeconds(node.timerSeconds() != null ? node.timerSeconds() : 1);
+                pendingTimers.add(Map.of("id", UUID.randomUUID(), "nodeId", node.id(), "dueAt", dueAt));
+                events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.STEP_WAITING_TIMER, now, node.id(), Map.of("dueAt", dueAt.toString())));
             } else {
                 status = StepStatus.READY;
                 events.add(new WorkflowEvent(runId, seq++, WorkflowEventType.STEP_READY, now, node.id(), Map.of()));
             }
 
+            String compType = (node.compensate() != null && !node.compensate().isBlank()) ? node.compensate() : null;
             steps.add(new StoredStep(
                     UUID.randomUUID(),
                     runId,
                     node.id(),
                     node.type(),
+                    compType,
+                    topoIndex.get(node.id()),
                     status,
                     0,
                     node.effectiveRetryPolicy().maxAttempts(),
@@ -115,7 +138,8 @@ public class WorkflowRunService {
                     0L,
                     null,
                     null,
-                    runId + ":" + node.id() + ":forward"
+                    runId + ":" + node.id() + ":forward",
+                    compType != null ? runId + ":" + node.id() + ":compensate" : null
             ));
         }
 
@@ -133,6 +157,16 @@ public class WorkflowRunService {
         }
 
         stepRepo.insertAll(steps);
+        for (Map<String, Object> t : pendingTimers) {
+            jdbc.update("""
+                    INSERT INTO timer (id, run_id, node_id, due_at)
+                    VALUES (:id, :runId, :nodeId, :dueAt)
+                    """, new MapSqlParameterSource()
+                    .addValue("id", t.get("id"))
+                    .addValue("runId", runId)
+                    .addValue("nodeId", t.get("nodeId"))
+                    .addValue("dueAt", OffsetDateTime.ofInstant((Instant) t.get("dueAt"), ZoneOffset.UTC)));
+        }
         eventRepo.appendAll(events);
 
         return new StoredRun(

@@ -5,6 +5,7 @@ import io.chronos.core.model.RunStatus;
 import io.chronos.store.model.RunDetail;
 import io.chronos.store.model.RunPage;
 import io.chronos.store.model.StoredRun;
+import io.chronos.store.service.SagaAndSignalService;
 import io.chronos.store.service.WorkflowRunService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -30,9 +31,11 @@ import java.util.UUID;
 public class WorkflowRunController {
 
     private final WorkflowRunService service;
+    private final SagaAndSignalService sagaService;
 
-    public WorkflowRunController(WorkflowRunService service) {
+    public WorkflowRunController(WorkflowRunService service, SagaAndSignalService sagaService) {
         this.service = service;
+        this.sagaService = sagaService;
     }
 
     @PostMapping
@@ -81,6 +84,48 @@ public class WorkflowRunController {
     ) {
         UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
         return service.getEvents(effectiveTenant, id, afterSeq);
+    }
+
+    @PostMapping("/{id}/signals")
+    public ResponseEntity<Void> sendSignal(
+            @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
+            @PathVariable UUID id,
+            @Valid @RequestBody SignalRequest req
+    ) {
+        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        sagaService.sendSignal(effectiveTenant, id, req.signalName(), req.dedupeKey(), req.payload());
+        return ResponseEntity.accepted().build();
+    }
+
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<Map<String, Object>> cancelRun(
+            @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
+            @PathVariable UUID id
+    ) {
+        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        RunStatus status = sagaService.cancelRun(effectiveTenant, id);
+        return ResponseEntity.accepted().body(Map.of("runId", id, "status", status));
+    }
+
+    @PostMapping("/{id}/intervene")
+    public ResponseEntity<Void> retryCompensation(
+            @RequestHeader(value = "X-Tenant-Id", required = false) UUID tenantId,
+            @PathVariable UUID id,
+            @Valid @RequestBody InterveneRequest req
+    ) {
+        UUID effectiveTenant = tenantId != null ? tenantId : WorkflowDefinitionController.DEFAULT_TENANT_ID;
+        sagaService.retryFailedCompensation(effectiveTenant, id, req.nodeId());
+        return ResponseEntity.accepted().build();
+    }
+
+    public record SignalRequest(
+            @NotBlank String signalName,
+            String dedupeKey,
+            Map<String, Object> payload
+    ) {
+    }
+
+    public record InterveneRequest(@NotBlank String nodeId) {
     }
 
     public record StartRunRequest(

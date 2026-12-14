@@ -57,8 +57,12 @@ Tracks phase-by-phase implementation, verification commands, actual test outputs
 
 ## Phase 4: Saga, Signals and Timers
 - **Branch**: `phase-4-saga-signals-timers`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: Shipping failure produces refund and inventory release once; failed refund is visible and never falsely marked compensated.
+- **Commands & Output**:
+  - `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; .\mvnw.cmd verify` -> `BUILD SUCCESS` across all 8 modules (`engine-core`: 11 unit tests, `engine-store`: 4 Testcontainers ITs, `engine-api`: 6 Testcontainers ITs including `WorkflowApiIT`, `SchedulerAndWorkersIT`, and `SagaSignalsTimersIT` — 0 failures, 0 errors, 0 skipped).
+- **Limitations**: None for Phase 4.
+- **Changed Files**: `engine-store/src/main/resources/db/migration/V4__saga_compensation_schema.sql`, `engine-store/src/main/java/io/chronos/store/*`, `engine-api/src/main/java/io/chronos/api/controller/WorkflowRunController.java`, `engine-api/src/test/java/io/chronos/api/SagaSignalsTimersIT.java`.
 
 ## Phase 5: UI and Demo
 - **Branch**: `phase-5-ui-demo`
