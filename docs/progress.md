@@ -30,13 +30,21 @@ Tracks phase-by-phase implementation, verification commands, actual test outputs
 
 ## Phase 1: Workflow Core
 - **Branch**: `phase-1-workflow-core`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: Unit tests pass and event replay produces identical state for a seeded event stream.
+- **Commands & Output**:
+  - `.\mvnw.cmd -pl engine-core test` -> `Tests run: 11, Failures: 0, Errors: 0, Skipped: 0` (`DagValidatorTest` 5, `RunReducerTest` 2, `RetryPolicyTest` 2, `TransitionGuardTest` 2).
+- **Limitations**: None for Phase 1.
+- **Changed Files**: `engine-core/src/main/java/io/chronos/core/model/*`, `engine-core/src/main/java/io/chronos/core/dag/*`, `engine-core/src/main/java/io/chronos/core/state/*`, `engine-core/src/main/java/io/chronos/core/event/*`, `engine-core/src/test/java/io/chronos/core/*`.
 
 ## Phase 2: Durable Store and REST
 - **Branch**: `phase-2-durable-store-rest`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: 50 simultaneous identical start requests yield one run; failed transaction leaves neither orphan event nor state.
+- **Commands & Output**:
+  - `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; .\mvnw.cmd -pl engine-api -am clean verify` -> `BUILD SUCCESS` (`engine-core`: 11 unit tests, `engine-store`: 4 Testcontainers ITs in `DurableStoreIT`, `engine-api`: 1 Testcontainers IT in `WorkflowApiIT` — 0 failures, 0 errors, 0 skipped).
+- **Limitations**: None for Phase 2.
+- **Changed Files**: `pom.xml`, `engine-core/src/main/java/io/chronos/core/model/WorkflowNode.java`, `engine-store/src/main/resources/db/migration/V2__core_schema.sql`, `engine-store/src/main/java/io/chronos/store/*`, `engine-store/src/test/java/io/chronos/store/*`, `engine-api/src/main/java/io/chronos/api/controller/*`, `engine-api/src/main/java/io/chronos/api/error/*`, `engine-api/src/test/java/io/chronos/api/WorkflowApiIT.java`.
 
 ## Phase 3: Scheduler and Workers
 - **Branch**: `phase-3-scheduler-workers`

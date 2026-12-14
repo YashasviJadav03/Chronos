@@ -1,5 +1,7 @@
 package io.chronos.core.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,10 +29,12 @@ public record WorkflowNode(
         return retryPolicy != null ? retryPolicy : RetryPolicy.DEFAULT;
     }
 
+    @JsonIgnore
     public boolean isSignalWait() {
         return "signal.wait".equals(type);
     }
 
+    @JsonIgnore
     public boolean isTimerWait() {
         return "timer.wait".equals(type);
     }
