@@ -17,4 +17,8 @@ Recorded during initial repository setup (`2026-12-14`). Pin compatible dependen
 - **Git**: `2.42.0.windows.2`
 
 ## Pinned Container & Dependency Versions
-*To be populated and pinned after Phase 0 smoke tests (PostgreSQL, Flyway, Spring Boot, React/Vite, Testcontainers, etc.).*
+- **Spring Boot**: `3.4.3`
+- **PostgreSQL (Docker)**: `postgres:16.6-alpine`
+- **Testcontainers BOM**: `1.20.6`
+- **React**: `19.0.0`
+- **Vite**: `6.2.0` (`@vitejs/plugin-react` `4.3.4`)

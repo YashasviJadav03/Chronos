@@ -16,9 +16,17 @@ Tracks phase-by-phase implementation, verification commands, actual test outputs
 ---
 
 ## Phase 0: Bootstrap
-- **Branch**: `phase-0-bootstrap` (not yet started)
-- **Status**: Pending
+- **Branch**: `phase-0-bootstrap`
+- **Status**: Complete
 - **Gate**: Clean checkout builds; health reports DB connectivity; no credentials tracked.
+- **Commands & Output**:
+  - `mvn wrapper:wrapper` -> generated `mvnw`, `mvnw.cmd`, `.mvn/`
+  - `docker compose -f infra/compose.yaml up -d` -> started `chronos-postgres` (`postgres:16.6-alpine`)
+  - `.\mvnw.cmd verify` -> `BUILD SUCCESS` across all 8 reactor modules (`57.574 s`)
+  - `cd frontend && npm install && npm run build` -> `dist/` built in `3.41s`, `0 vulnerabilities`
+  - `GET http://localhost:8080/actuator/health` -> `status: UP`, `components.db.status: UP (PostgreSQL 16.6)`, Flyway `V1__baseline.sql` applied.
+- **Limitations**: None for Phase 0.
+- **Changed Files**: `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/`, `engine-*/pom.xml`, `worker-sdk-java/pom.xml`, `demo-*/pom.xml`, `engine-store/src/main/resources/db/migration/V1__baseline.sql`, `engine-api/src/main/java/io/chronos/api/ChronosApiApplication.java`, `engine-api/src/main/resources/application.yml`, `engine-scheduler/...`, `demo-worker/...`, `demo-provider/...`, `frontend/`, `infra/compose.yaml`, `Makefile`, `.github/workflows/ci.yml`.
 
 ## Phase 1: Workflow Core
 - **Branch**: `phase-1-workflow-core`
