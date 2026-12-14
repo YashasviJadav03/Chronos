@@ -31,6 +31,7 @@ public class StepRunRepository {
                     rs.getObject("id", UUID.class),
                     rs.getObject("run_id", UUID.class),
                     rs.getString("node_id"),
+                    rs.getString("node_type"),
                     StepStatus.valueOf(rs.getString("status")),
                     rs.getInt("attempt"),
                     rs.getInt("max_attempts"),
@@ -49,12 +50,12 @@ public class StepRunRepository {
     public void insertAll(List<StoredStep> steps) {
         String sql = """
                 INSERT INTO step_run (
-                    id, run_id, node_id, status, attempt, max_attempts, priority,
+                    id, run_id, node_id, node_type, status, attempt, max_attempts, priority,
                     available_at, lease_until, lease_owner, fencing_token,
                     result_json, error_code, effect_key
                 )
                 VALUES (
-                    :id, :runId, :nodeId, :status, :attempt, :maxAttempts, :priority,
+                    :id, :runId, :nodeId, :nodeType, :status, :attempt, :maxAttempts, :priority,
                     :availableAt, :leaseUntil, :leaseOwner, :fencingToken,
                     CAST(:resultJson AS jsonb), :errorCode, :effectKey
                 )
@@ -63,6 +64,7 @@ public class StepRunRepository {
                 .addValue("id", s.id())
                 .addValue("runId", s.runId())
                 .addValue("nodeId", s.nodeId())
+                .addValue("nodeType", s.nodeType())
                 .addValue("status", s.status().name())
                 .addValue("attempt", s.attempt())
                 .addValue("maxAttempts", s.maxAttempts())
@@ -81,7 +83,7 @@ public class StepRunRepository {
 
     public List<StoredStep> findByRunId(UUID runId) {
         String sql = """
-                SELECT id, run_id, node_id, status, attempt, max_attempts, priority,
+                SELECT id, run_id, node_id, node_type, status, attempt, max_attempts, priority,
                        available_at, lease_until, lease_owner, fencing_token,
                        result_json::text AS result_json, error_code, effect_key
                 FROM step_run

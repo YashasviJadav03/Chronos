@@ -104,6 +104,7 @@ public class WorkflowRunService {
                     UUID.randomUUID(),
                     runId,
                     node.id(),
+                    node.type(),
                     status,
                     0,
                     node.effectiveRetryPolicy().maxAttempts(),

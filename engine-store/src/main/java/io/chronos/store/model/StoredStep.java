@@ -10,6 +10,7 @@ public record StoredStep(
         UUID id,
         UUID runId,
         String nodeId,
+        String nodeType,
         StepStatus status,
         int attempt,
         int maxAttempts,

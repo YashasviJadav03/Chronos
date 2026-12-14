@@ -48,8 +48,12 @@ Tracks phase-by-phase implementation, verification commands, actual test outputs
 
 ## Phase 3: Scheduler and Workers
 - **Branch**: `phase-3-scheduler-workers`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: Two workers execute diamond DAG; kill one worker; remaining worker resumes; provider effect count remains one per key.
+- **Commands & Output**:
+  - `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; .\mvnw.cmd verify` -> `BUILD SUCCESS` across all 8 modules (`engine-core`: 11 unit tests, `engine-store`: 4 Testcontainers ITs, `engine-api`: 3 Testcontainers ITs including `WorkflowApiIT` and `SchedulerAndWorkersIT` — 0 failures, 0 errors, 0 skipped).
+- **Limitations**: None for Phase 3.
+- **Changed Files**: `engine-store/src/main/resources/db/migration/V3__worker_and_demo_tables.sql`, `engine-store/src/main/java/io/chronos/store/*`, `engine-api/pom.xml`, `engine-api/src/main/java/io/chronos/api/controller/*`, `engine-api/src/test/java/io/chronos/api/SchedulerAndWorkersIT.java`, `engine-scheduler/src/main/java/io/chronos/scheduler/SchedulerLoop.java`, `worker-sdk-java/src/main/java/io/chronos/worker/*`, `demo-worker/src/main/java/io/chronos/demoworker/OrderWorkerRunner.java`, `demo-provider/src/main/java/io/chronos/demoprovider/*`.
 
 ## Phase 4: Saga, Signals and Timers
 - **Branch**: `phase-4-saga-signals-timers`

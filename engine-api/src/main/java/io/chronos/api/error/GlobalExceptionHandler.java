@@ -1,6 +1,7 @@
 package io.chronos.api.error;
 
 import io.chronos.core.dag.DagValidationException;
+import io.chronos.store.exception.ConflictingStateException;
 import io.chronos.store.exception.DuplicateDefinitionException;
 import io.chronos.store.exception.IdempotencyConflictException;
 import io.chronos.store.exception.ResourceNotFoundException;
@@ -45,7 +46,7 @@ public class GlobalExceptionHandler {
                 .body(new ApiError("NOT_FOUND", ex.getMessage(), requestId(req), List.of()));
     }
 
-    @ExceptionHandler({DuplicateDefinitionException.class, IdempotencyConflictException.class})
+    @ExceptionHandler({DuplicateDefinitionException.class, IdempotencyConflictException.class, ConflictingStateException.class})
     public ResponseEntity<ApiError> handleConflict(RuntimeException ex, HttpServletRequest req) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ApiError("CONFLICT", ex.getMessage(), requestId(req), List.of()));
