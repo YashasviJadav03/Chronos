@@ -564,7 +564,26 @@ export default function App() {
                         <td><span className={`badge badge-${s.status}`}>{s.status}</span></td>
                         <td>{s.attempt}/{s.maxAttempts}</td>
                         <td>{s.fencingToken}</td>
-                        <td>{s.errorCode || '-'}</td>
+                        <td>
+                          {s.errorCode || '-'}
+                          {s.status === 'COMPENSATION_FAILED' && (
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ marginLeft: 8 }}
+                              onClick={async () => {
+                                await fetch(`/api/v1/runs/${selectedRunId}/intervene`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ nodeId: s.nodeId }),
+                                });
+                                await loadRunDetail(selectedRunId);
+                              }}
+                            >
+                              Retry Compensation
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -599,6 +618,26 @@ export default function App() {
                     </tbody>
                   </table>
                 )}
+
+                <h3>Input / Output Inspector</h3>
+                <div className="split-grid" style={{ marginBottom: 16 }}>
+                  <div>
+                    <span className="field-label">Run Input</span>
+                    <pre className="code-editor">{JSON.stringify(runDetail.run.input || {}, null, 2)}</pre>
+                  </div>
+                  <div>
+                    <span className="field-label">Step Results</span>
+                    <pre className="code-editor">
+                      {JSON.stringify(
+                        Object.fromEntries(
+                          runDetail.steps.map((s) => [s.nodeId, s.result || (s.errorCode ? { error: s.errorCode } : null)])
+                        ),
+                        null,
+                        2
+                      )}
+                    </pre>
+                  </div>
+                </div>
 
                 <h3>Event Log (SSE Live)</h3>
                 <ul className="event-list">

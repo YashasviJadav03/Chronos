@@ -82,8 +82,8 @@ public class TaskExecutionService {
 
         upsertWorker(workerId, types, utcNow);
 
-        // Claim forward READY tasks OR next reverse-topological COMPENSATING tasks (when no forward LEASED steps remain)
-        String selectSql = """
+        // Claim forward READY tasks with FOR UPDATE SKIP LOCKED
+        String forwardSql = """
                 SELECT sr.id, sr.run_id, false AS is_comp
                 FROM step_run sr
                 JOIN workflow_run wr ON wr.id = sr.run_id
@@ -91,31 +91,43 @@ public class TaskExecutionService {
                   AND sr.status = 'READY'
                   AND sr.node_type IN (:types)
                   AND (sr.available_at IS NULL OR sr.available_at <= :now)
-                UNION ALL
-                SELECT sr.id, sr.run_id, true AS is_comp
-                FROM step_run sr
-                JOIN workflow_run wr ON wr.id = sr.run_id
-                WHERE wr.status = 'COMPENSATING'
-                  AND sr.status = 'COMPENSATING'
-                  AND sr.lease_owner IS NULL
-                  AND sr.compensate_type IN (:types)
-                  AND (sr.available_at IS NULL OR sr.available_at <= :now)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM step_run inf
-                      WHERE inf.run_id = sr.run_id AND inf.status = 'LEASED'
-                  )
-                  AND NOT EXISTS (
-                      SELECT 1 FROM step_run higher
-                      WHERE higher.run_id = sr.run_id
-                        AND higher.status = 'COMPENSATING'
-                        AND higher.compensation_order > sr.compensation_order
-                  )
+                ORDER BY sr.priority DESC, sr.available_at ASC NULLS FIRST
                 LIMIT :limit
+                FOR UPDATE OF sr SKIP LOCKED
                 """;
-        List<Map<String, Object>> candidates = jdbc.queryForList(selectSql, new MapSqlParameterSource()
+        List<Map<String, Object>> candidates = new ArrayList<>(jdbc.queryForList(forwardSql, new MapSqlParameterSource()
                 .addValue("types", types)
                 .addValue("now", utcNow)
-                .addValue("limit", limit));
+                .addValue("limit", limit)));
+
+        if (candidates.size() < limit) {
+            String compSql = """
+                    SELECT sr.id, sr.run_id, true AS is_comp
+                    FROM step_run sr
+                    JOIN workflow_run wr ON wr.id = sr.run_id
+                    WHERE wr.status = 'COMPENSATING'
+                      AND sr.status = 'COMPENSATING'
+                      AND sr.lease_owner IS NULL
+                      AND sr.compensate_type IN (:types)
+                      AND (sr.available_at IS NULL OR sr.available_at <= :now)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM step_run inf
+                          WHERE inf.run_id = sr.run_id AND inf.status = 'LEASED'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM step_run higher
+                          WHERE higher.run_id = sr.run_id
+                            AND higher.status = 'COMPENSATING'
+                            AND higher.compensation_order > sr.compensation_order
+                      )
+                    LIMIT :rem
+                    FOR UPDATE OF sr SKIP LOCKED
+                    """;
+            candidates.addAll(jdbc.queryForList(compSql, new MapSqlParameterSource()
+                    .addValue("types", types)
+                    .addValue("now", utcNow)
+                    .addValue("rem", limit - candidates.size())));
+        }
 
         List<ClaimedTask> claimed = new ArrayList<>();
         for (Map<String, Object> row : candidates) {

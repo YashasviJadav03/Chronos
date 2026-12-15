@@ -4,12 +4,16 @@ import io.chronos.api.controller.WorkflowRunController.InterveneRequest;
 import io.chronos.api.controller.WorkflowRunController.SignalRequest;
 import io.chronos.api.controller.WorkflowRunController.StartRunRequest;
 import io.chronos.api.controller.WorkflowRunController.StartRunResponse;
+import io.chronos.core.event.RunProjection;
+import io.chronos.core.event.RunReducer;
+import io.chronos.core.event.WorkflowEvent;
 import io.chronos.core.model.RetryPolicy;
 import io.chronos.core.model.RunStatus;
 import io.chronos.core.model.StepStatus;
 import io.chronos.core.model.WorkflowDefinition;
 import io.chronos.core.model.WorkflowNode;
 import io.chronos.store.model.RunDetail;
+import io.chronos.store.repository.WorkflowEventRepository;
 import io.chronos.store.service.TaskExecutionService;
 import io.chronos.worker.ActivityFailureException;
 import io.chronos.worker.ChronosWorker;
@@ -67,6 +71,9 @@ class SagaSignalsTimersIT {
 
     @Autowired
     TaskExecutionService taskService;
+
+    @Autowired
+    WorkflowEventRepository eventRepo;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -137,6 +144,14 @@ class SagaSignalsTimersIT {
                 Integer.class, runId + ":reserve:compensate");
         assertEquals(1, refundCount);
         assertEquals(1, releaseCount);
+
+        // Rebuild run projection from persisted event log and compare to DB snapshot
+        List<WorkflowEvent> persistedEvents = eventRepo.findByRunIdAfterSeq(runId, 0);
+        RunProjection replayed = RunReducer.reduce(
+                RunProjection.empty(runId, List.of("reserve", "charge", "approval", "ship", "notify"), detail.run().createdAt()),
+                persistedEvents);
+        assertEquals(detail.run().status(), replayed.status());
+        detail.steps().forEach(s -> assertEquals(s.status(), replayed.steps().get(s.nodeId()).status()));
     }
 
     @Test

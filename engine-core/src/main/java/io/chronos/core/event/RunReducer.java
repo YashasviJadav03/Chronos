@@ -71,12 +71,20 @@ public final class RunReducer {
             }
             case STEP_LEASED -> {
                 StepProjection step = requireStep(nextSteps, event.nodeId());
-                TransitionGuard.assertStepTransition(step.status(), StepStatus.LEASED);
+                boolean isComp = Boolean.TRUE.equals(event.payload().get("compensation"));
+                StepStatus nextStepStatus = isComp ? StepStatus.COMPENSATING : StepStatus.LEASED;
+                if (isComp) {
+                    if (step.status() != StepStatus.COMPENSATING) {
+                        TransitionGuard.assertStepTransition(step.status(), StepStatus.COMPENSATING);
+                    }
+                } else {
+                    TransitionGuard.assertStepTransition(step.status(), StepStatus.LEASED);
+                }
                 long fence = numberPayload(event.payload(), "fence", step.fencingToken() + 1);
                 int attempt = (int) numberPayload(event.payload(), "attempt", step.attempt() + 1);
                 String workerId = stringPayload(event.payload(), "workerId");
                 nextSteps.put(step.nodeId(), new StepProjection(
-                        step.nodeId(), StepStatus.LEASED, attempt, fence,
+                        step.nodeId(), nextStepStatus, attempt, fence,
                         workerId, step.availableAt(), step.result(), null));
             }
             case STEP_SUCCEEDED, SIGNAL_RECEIVED, TIMER_FIRED -> {
@@ -92,11 +100,15 @@ public final class RunReducer {
             }
             case STEP_RETRY_SCHEDULED -> {
                 StepProjection step = requireStep(nextSteps, event.nodeId());
-                TransitionGuard.assertStepTransition(step.status(), StepStatus.RETRY_WAIT);
+                boolean isComp = Boolean.TRUE.equals(event.payload().get("compensation"));
+                StepStatus nextStepStatus = isComp ? StepStatus.COMPENSATING : StepStatus.RETRY_WAIT;
+                if (!isComp) {
+                    TransitionGuard.assertStepTransition(step.status(), StepStatus.RETRY_WAIT);
+                }
                 Instant availableAt = instantPayload(event.payload(), "availableAt", event.occurredAt());
                 String errorCode = stringPayload(event.payload(), "errorCode");
                 nextSteps.put(step.nodeId(), new StepProjection(
-                        step.nodeId(), StepStatus.RETRY_WAIT, step.attempt(), step.fencingToken(),
+                        step.nodeId(), nextStepStatus, step.attempt(), step.fencingToken(),
                         null, availableAt, step.result(), errorCode));
             }
             case STEP_FAILED -> {
