@@ -35,7 +35,7 @@ worker-sdk-java ──► demo-provider       Kafka (notifications + kafka_dedup
 - `engine-scheduler/` — Periodic sweeper for expired leases, due retries, and persisted timers.
 - `worker-sdk-java/` — Java `HttpClient` + Protobuf/gRPC worker SDK with bounded concurrency, heartbeats, and graceful/abrupt shutdown.
 - `demo-worker/` & `demo-provider/` — Simulated order workflow (`reserve -> charge -> approval -> ship -> notify`) and idempotent provider backed by `demo_effect`.
-- `frontend/` — React + Vite (JavaScript) console with Overview, Definitions (JSON editor + SVG DAG preview), Runs (cursor pagination), Run Detail (state-colored DAG, attempt timeline, SSE live log, signal/cancel), Workers, Chaos Lab, and Settings.
+- `frontend/` — React 19 + Vite + Tailwind CSS v4 (JavaScript) platform with Light/Dark themes, `Ctrl+K` Command Palette, Overview (Recharts + onboarding), Workflow Library, Visual Workflow Builder (`@xyflow/react` + Monaco Editor), Executions (`@tanstack/react-table`), Execution Inspector (live SSE DAG, plain-English diagnostics, attempt timeline), Workers, Chaos Lab, Observability, Settings (1-click Demo Operator JWT / API Key), and Documentation.
 
 ---
 
@@ -64,7 +64,7 @@ docker compose -f infra/compose.yaml up -d
 cd frontend && npm ci && npm run dev
 ```
 
-Open `http://localhost:5173`, go to **Chaos Lab** -> **Seed Order v1 & Start Demo Worker**, then start runs from **Runs** (with or without **Inject Shipping Failure**).
+Open `http://localhost:5173`, go to **Chaos Lab** -> **Seed & Start Worker**, then launch a happy-path or shipping-failure Saga run. (If auth is enabled, click **Sign in as Demo Operator** or configure a JWT/API key in **Settings**.)
 
 ---
 
@@ -92,7 +92,7 @@ Open `http://localhost:5173`, go to **Chaos Lab** -> **Seed Order v1 & Start Dem
   - `SchedulerAndWorkersIT` (2/2): 2-worker diamond DAG with crash-after-commit recovery (`demo_effect` count = 1 per key), stale fence `409`, idempotent repeat completion.
   - `SagaSignalsTimersIT` (3/3): shipping failure reverse-order compensation (`payment.refund` -> `inventory.release`), `COMPENSATION_FAILED` + manual `/intervene` recovery, signal-before-wait + persisted timer + cooperative cancel.
   - `Phase6SecurityMessagingGrpcIT` (2/2): JWT/API-key auth, expired credentials `401`, `VIEWER` `403`, tenant isolation `404`, gRPC/REST parity, outbox + `kafka_dedupe`.
-- **UI E2E (`frontend/tests/chronos-ui.spec.js`)**: Playwright Chromium (`1/1` passed): keyboard navigation, Chaos Lab worker, create run, approve signal, inspect attempts, browser reload persistence, shipping failure -> `COMPENSATED`.
+- **UI E2E (`frontend/tests/chronos-ui.spec.js`)**: Playwright Chromium (`1/1` passed in `11.2s`): all 10 routes rendered, Chaos Lab worker, Shipping-Failure Saga run, approval signal, `COMPENSATED` + reverse-order compensation attempts, dark mode toggle, and `Ctrl+K` command palette.
 
 ---
 
