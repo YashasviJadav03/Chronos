@@ -1,7 +1,25 @@
+# Multi-stage build for Chronos Engine API (non-root runtime)
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS build
+WORKDIR /src
+COPY pom.xml .
+COPY engine-core/pom.xml engine-core/
+COPY engine-store/pom.xml engine-store/
+COPY engine-api/pom.xml engine-api/
+COPY engine-scheduler/pom.xml engine-scheduler/
+COPY worker-sdk-java/pom.xml worker-sdk-java/
+COPY demo-worker/pom.xml demo-worker/
+COPY demo-provider/pom.xml demo-provider/
+COPY proto/ proto/
+COPY engine-core/src engine-core/src
+COPY engine-store/src engine-store/src
+COPY engine-api/src engine-api/src
+COPY worker-sdk-java/src worker-sdk-java/src
+RUN mvn -pl engine-api -am package -DskipTests -B
+
 FROM eclipse-temurin:21-jre-alpine
 RUN addgroup -g 10001 -S chronos && adduser -u 10001 -S chronos -G chronos
 WORKDIR /app
-COPY engine-api/target/engine-api-0.1.0-SNAPSHOT-exec.jar app.jar
+COPY --from=build /src/engine-api/target/engine-api-0.1.0-SNAPSHOT-exec.jar app.jar
 RUN chown -R chronos:chronos /app
 USER 10001:10001
 EXPOSE 8080 9090

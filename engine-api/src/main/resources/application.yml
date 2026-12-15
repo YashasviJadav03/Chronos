@@ -32,3 +32,12 @@ management:
   health:
     redis:
       enabled: ${chronos.ratelimit.enabled:false}
+
+chronos:
+  auth:
+    enabled: ${CHRONOS_AUTH_ENABLED:false}
+    jwt-secret: ${CHRONOS_AUTH_JWT_SECRET:change-me-local-dev-jwt-secret-min-32-chars}
+  chaos:
+    enabled: ${CHRONOS_CHAOS_ENABLED:true}
+  cors:
+    allowed-origins: ${CHRONOS_CORS_ALLOWED_ORIGINS:http://localhost:5173}

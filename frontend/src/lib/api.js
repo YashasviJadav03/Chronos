@@ -1,3 +1,5 @@
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
 export class ApiRequestError extends Error {
   constructor(status, payload) {
     super(payload?.message || `Request failed with HTTP ${status}`);
@@ -9,7 +11,8 @@ export class ApiRequestError extends Error {
 }
 
 export async function apiFetch(path, options = {}) {
-  const res = await fetch(path, {
+  const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const res = await fetch(url, {
     ...options,
     headers: {
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
