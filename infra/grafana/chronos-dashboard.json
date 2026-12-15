@@ -1,0 +1,25 @@
+{
+  "title": "Chronos Workflow Engine",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP Request Rate",
+      "type": "timeseries",
+      "targets": [{ "expr": "rate(http_server_requests_seconds_count[1m])" }]
+    },
+    {
+      "id": 2,
+      "title": "HTTP p95 Latency (s)",
+      "type": "timeseries",
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[1m])) by (le))" }]
+    },
+    {
+      "id": 3,
+      "title": "HikariCP Active Connections",
+      "type": "timeseries",
+      "targets": [{ "expr": "hikaricp_connections_active" }]
+    }
+  ]
+}

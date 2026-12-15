@@ -1,0 +1,63 @@
+# Local kind StatefulSet for PostgreSQL. Use a managed PostgreSQL service in production.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chronos-postgres
+spec:
+  serviceName: chronos-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chronos-postgres
+  template:
+    metadata:
+      labels:
+        app: chronos-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16.6-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: chronos
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: chronos-db-secret
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chronos-db-secret
+                  key: password
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chronos-postgres
+spec:
+  selector:
+    app: chronos-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432

@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chronos-engine-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: chronos-engine-api
+  template:
+    metadata:
+      labels:
+        app: chronos-engine-api
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: engine-api
+          image: chronos/engine-api:0.1.0-SNAPSHOT
+          ports:
+            - containerPort: 8080
+            - containerPort: 9090
+          env:
+            - name: POSTGRES_HOST
+              value: chronos-postgres
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: chronos-db-secret
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chronos-db-secret
+                  key: password
+            - name: CHRONOS_AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: chronos-auth-secret
+                  key: jwt-secret
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10

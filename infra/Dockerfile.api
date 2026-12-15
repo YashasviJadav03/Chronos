@@ -1,0 +1,8 @@
+FROM eclipse-temurin:21-jre-alpine
+RUN addgroup -g 10001 -S chronos && adduser -u 10001 -S chronos -G chronos
+WORKDIR /app
+COPY engine-api/target/engine-api-0.1.0-SNAPSHOT-exec.jar app.jar
+RUN chown -R chronos:chronos /app
+USER 10001:10001
+EXPOSE 8080 9090
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

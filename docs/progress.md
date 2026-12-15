@@ -86,5 +86,11 @@ Tracks phase-by-phase implementation, verification commands, actual test outputs
 
 ## Phase 7: Reliability, Deployment and Benchmarks
 - **Branch**: `phase-7-reliability-deploy-benchmarks`
-- **Status**: Pending
+- **Status**: Complete
 - **Gate**: Repeatable load test and crash test, raw outputs saved, README contains actual results and hardware. Do not claim production HA from single-node kind.
+- **Commands & Output**:
+  - `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; .\mvnw.cmd verify` -> `BUILD SUCCESS` across all 8 modules (`11` unit tests + `12` Testcontainers ITs, 0 failures).
+  - `.\benchmarks\run-benchmark.ps1 -Concurrency 20 -TotalRequests 300` -> `300` requests, `0` errors, `25.2s`, `11.9 req/s`, `p50=38.34ms`, `p95=165.21ms`, `p99=247.68ms`; saved to `benchmarks/latest-results.json`.
+  - `GET http://localhost:8080/actuator/prometheus` -> `200 OK` (`17,423` bytes).
+- **Limitations**: Single-node PostgreSQL in local Compose/kind setup is a SPOF; k6 script (`benchmarks/load-test.js`) provided for higher-concurrency k6 runs.
+- **Changed Files**: `engine-api/pom.xml`, `engine-api/src/main/resources/application.yml`, `infra/Dockerfile.api`, `infra/prometheus.yml`, `infra/grafana/chronos-dashboard.json`, `infra/k8s/*`, `benchmarks/*`, `docs/adr/*`, `README.md`.
