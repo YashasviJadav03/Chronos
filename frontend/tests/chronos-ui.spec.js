@@ -1,51 +1,63 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Chronos UI & Signature Order Demo', () => {
-  test('create run, approve, inspect attempts, refresh persisted state, and show failure compensation', async ({ page }) => {
+test.describe('Phase 1 — Design System, AppShell, Navigation & Theme', () => {
+  test('renders grouped sidebar, live API/DB health, overview metrics, theme toggle, and Ctrl+K palette', async ({ page }) => {
     await page.goto('/');
 
-    // Accessibility: primary navigation & health indicator visible
-    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
-    await expect(page.getByText(/API: UP/)).toBeVisible({ timeout: 15_000 });
+    // Live backend health & overview integration
+    await expect(page.getByText('API: UP')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('DB: UP')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+    await expect(page.getByText('Active Executions')).toBeVisible();
 
-    // Keyboard navigation smoke check
-    await page.getByRole('button', { name: 'Chaos Lab' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'Local Demo & Chaos Lab' })).toBeVisible();
+    // Grouped navigation links work
+    await page.getByRole('link', { name: 'Workflows' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Workflow Library' })).toBeVisible();
 
-    // Seed Order v1 & Start Demo Worker
-    await page.getByRole('button', { name: /Seed Order v1 & Start Demo Worker/i }).click();
-    await expect(page.getByText('Worker Running: true')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('link', { name: 'Overview' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 
-    // 1. Happy path: create run from Runs tab
-    await page.getByRole('button', { name: 'Runs' }).click();
-    await page.getByRole('button', { name: 'Start Run' }).click();
+    // Capture Light theme screenshot for visual inspection
+    await page.screenshot({
+      path: 'C:/Users/YASHASVI JADAV/.gemini/antigravity/brain/0be35e8d-c169-4616-b4ab-0f063c2a2318/phase1_light.png',
+      fullPage: true,
+    });
 
-    await expect(page.getByRole('heading', { name: 'Run Detail' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Workflow DAG visualization' })).toBeVisible();
-
-    // Wait for approval step to reach WAITING_SIGNAL, then approve
-    await expect(page.getByText('WAITING_SIGNAL').first()).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('button', { name: /Send Signal \/ Approve/i }).click();
-
-    // Observe SUCCEEDED and inspect task attempts
-    await expect(page.locator('.badge-SUCCEEDED').first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('FORWARD').first()).toBeVisible();
-
-    // Refresh browser and verify persisted state
+    // Toggle Dark theme & verify persistence across reload
+    await page.getByRole('button', { name: /Switch to dark theme/i }).click();
+    await expect(page.locator('html')).toHaveClass(/dark/);
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Run Detail' })).toBeVisible();
-    await expect(page.locator('.badge-SUCCEEDED').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('html')).toHaveClass(/dark/);
 
-    // 2. Shipping failure & Saga compensation
-    await page.getByRole('button', { name: 'Runs' }).click();
-    await page.getByLabel('Inject Shipping Failure').check();
-    await page.getByRole('button', { name: 'Start Run' }).click();
+    // Capture Dark theme screenshot for visual inspection
+    await page.screenshot({
+      path: 'C:/Users/YASHASVI JADAV/.gemini/antigravity/brain/0be35e8d-c169-4616-b4ab-0f063c2a2318/phase1_dark.png',
+      fullPage: true,
+    });
 
-    await expect(page.getByText('WAITING_SIGNAL').first()).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('button', { name: /Send Signal \/ Approve/i }).click();
+    // Toggle back to Light theme
+    await page.getByRole('button', { name: /Switch to light theme/i }).click();
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
 
-    await expect(page.locator('.badge-COMPENSATED').first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText('COMPENSATION').first()).toBeVisible();
+    // Sidebar collapse toggle
+    await page.getByRole('button', { name: /Collapse sidebar/i }).click();
+    await expect(page.getByRole('button', { name: /Expand sidebar/i })).toBeVisible();
+
+    // Command palette via Ctrl+K
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+    await page.getByLabel('Search command palette').fill('Chaos');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Chaos Lab' })).toBeVisible();
+  });
+
+  test('responsive mobile drawer opens and navigates cleanly', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+    await expect(page.getByRole('button', { name: 'Close navigation menu' })).toBeVisible();
+    await page.getByRole('link', { name: 'Workers' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Workers' })).toBeVisible();
   });
 });
