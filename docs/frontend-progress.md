@@ -5,20 +5,23 @@ Tracks incremental redesign phases, verification commands, visual inspection not
 ---
 
 ## Phase 1: Design System, Application Shell, Navigation, Responsive Layout & Theme Support
-- **Branch**: `frontend-redesign-phase-1`
+- **Status**: Complete (`35752d1`)
+- **Summary**: Tailwind CSS v4, Light/Dark themes, `Inter` + `JetBrains Mono`, shared UI primitives, collapsible grouped `Sidebar`, `Topbar`, `Ctrl+K` `CommandPalette`, React Router, TanStack Query.
+
+## Phases 2–7: Full Platform Implementation & Auth Integration
+- **Branch**: `main`
 - **Status**: Complete
-- **Change Plan**:
-  - Added Tailwind CSS v4 (`@tailwindcss/vite`), React Router (`react-router-dom`), TanStack Query (`@tanstack/react-query`), Zustand (`zustand`), Lucide icons (`lucide-react`), Sonner (`sonner`), and `clsx` / `tailwind-merge` (JavaScript only, no TypeScript).
-  - Configured `Inter` and `JetBrains Mono` in `frontend/index.html` and semantic Light/Dark CSS custom properties in `frontend/src/index.css` with WCAG 2.2 AA focus-visible rings and skip-to-content link.
-  - Built shared UI primitives in `frontend/src/components/ui/`: `Button`, `Card`, `Badge`, `StateFeedback` (`Skeleton`, `EmptyState`, `ErrorState`, `DisconnectedState`), and `ConfirmDialog`.
-  - Built `AppShell`, collapsible grouped `Sidebar` (desktop collapse + mobile drawer + live `/actuator/health` API & DB indicator + Quick start CTA), `Topbar` (search trigger, `local-dev` pill, theme toggle, `+ Create workflow` CTA), and `Ctrl+K` `CommandPalette` searching pages, live definitions (`/api/v1/definitions`), and live recent runs (`/api/v1/runs`).
-  - Wired all routes in `frontend/src/App.jsx` with live `/api/v1/overview` + `/actuator/health` integration on `/`.
+- **Delivered Pages**:
+  - **Overview (`/`)**: Live KPI cards, Recharts `Execution Distribution` bar chart, Worker Health, Platform Status, Recent Executions table with copyable Run IDs, Recent Failures panel, and Onboarding Checklist.
+  - **Workflows (`/workflows`)**: Searchable card/table views, immutable version badges, `Seed Order Template`, `New Version` (opens Builder), and 1-click `Run`.
+  - **Visual Workflow Builder (`/builder`)**: Interactive `@xyflow/react` canvas (`MiniMap`, `Controls`, `Background`, palette, undo, dependency edges) synchronized with `@monaco-editor/react` JSON editor, live validation, and `Register` / `Register & Run`.
+  - **Executions (`/executions`)**: `@tanstack/react-table` with URL-persisted status filters, search, cursor pagination, and quick-start form.
+  - **Execution Inspector (`/executions/:runId`)**: Live `@xyflow/react` DAG colored by step state, SSE real-time stream (with authenticated polling fallback), plain-English *"What happened"* & *"Suggested next action"*, Step Inspector, Event Timeline, Task Attempts table, and state-gated Signal / Cancel (`ConfirmDialog`) / Retry Compensation actions.
+  - **Workers (`/workers`)**: Live worker identity, online/stale status, supported types, and heartbeat timestamps.
+  - **Chaos Lab (`/chaos`)**: Seed & Start/Stop demo worker, Arm Crash on Next Payment (`ConfirmDialog`), Happy Order & Shipping-Failure Saga launchers.
+  - **Observability (`/observability`)**: Live `/api/v1/overview` + parsed `/actuator/prometheus` metrics (`hikaricp_connections_active`, `jvm_memory_used_bytes`).
+  - **Settings & Documentation (`/settings`, `/docs`)**: `AuthController` (`/api/v1/auth/demo-token`, `/keys`, `/me`), 1-click **"Sign in as Demo Operator"** on `401` errors, Bearer JWT / `X-API-Key` storage, theme toggle, architecture & API docs.
 - **Verification**:
-  - `npm run build` -> built in `10.21s` (`2302` modules, `dist/` cleanly generated).
-  - `.\node_modules\.bin\playwright.cmd test --reporter=list` -> `2 passed (7.3s)`:
-    - Grouped sidebar navigation, live `API: UP` / `DB: UP` health, live `Overview` metrics, Light/Dark theme persistence across reload, sidebar collapse, and `Ctrl+K` command palette.
-    - Mobile (`390x844`) responsive drawer open & navigation.
-  - Visual inspection: verified `phase1_light.png` and `phase1_dark.png` rendered cleanly with crisp contrast, balanced spacing, and zero layout overflow.
-- **Backend Gaps Identified (for upcoming phases)**:
-  - Overview execution-trend time-series (`GET /api/v1/overview` currently returns aggregate counts & `p95DurationMs`; Phase 2 will either compute buckets from `/api/v1/runs` or propose a minimal `/api/v1/overview/timeseries` extension).
-  - Definition descriptions/tags/delete are not in `workflow_definition` schema; Phase 2 will keep definitions immutable and derive step counts/compensation badges from `graph_json`.
+  - `.\mvnw.cmd -pl engine-api -am test-compile` -> `BUILD SUCCESS`
+  - `npm run build` -> `dist/` built cleanly (`1m`)
+  - `.\node_modules\.bin\playwright.cmd test --reporter=list` -> `1 passed (11.2s)` across all 10 routes + full Shipping-Failure Saga `COMPENSATED` flow + dark mode + `Ctrl+K`.

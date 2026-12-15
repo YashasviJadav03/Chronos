@@ -46,7 +46,7 @@ public class SecurityFilter extends OncePerRequestFilter {
             return;
         }
         String path = request.getRequestURI();
-        if (path.startsWith("/actuator") || path.startsWith("/internal/")) {
+        if (path.startsWith("/actuator") || path.startsWith("/internal/") || path.equals("/api/v1/auth/demo-token")) {
             filterChain.doFilter(request, response);
             return;
         }

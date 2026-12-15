@@ -1,6 +1,8 @@
-import React from 'react';
-import { AlertCircle, WifiOff, Inbox, RefreshCw } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, WifiOff, Inbox, RefreshCw, KeyRound } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '../../lib/utils.js';
+import { chronosApi } from '../../lib/api.js';
 import { Button } from './Button.jsx';
 
 export function Skeleton({ className }) {
@@ -28,6 +30,21 @@ export function EmptyState({ icon: Icon = Inbox, title, description, action }) {
 }
 
 export function ErrorState({ title = 'Unable to load data', error, onRetry }) {
+  const queryClient = useQueryClient();
+  const [signingIn, setSigningIn] = useState(false);
+  const isUnauth = error?.status === 401;
+
+  const handleDemoSignIn = async () => {
+    setSigningIn(true);
+    try {
+      await chronosApi.demoLogin('OPERATOR');
+      await queryClient.invalidateQueries();
+      onRetry?.();
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
   return (
     <div
       role="alert"
@@ -37,13 +54,24 @@ export function ErrorState({ title = 'Unable to load data', error, onRetry }) {
         <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
         <span className="text-sm font-semibold">{title}</span>
       </div>
-      <p className="text-xs opacity-90">{error?.message || 'An unexpected error occurred.'}</p>
-      {onRetry && (
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          Retry
-        </Button>
-      )}
+      <p className="text-xs opacity-90">
+        {error?.message || 'An unexpected error occurred.'}
+        {isUnauth && ' Sign in with a Demo Operator JWT or configure an API key in Settings.'}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {isUnauth && (
+          <Button size="sm" variant="primary" disabled={signingIn} onClick={handleDemoSignIn}>
+            <KeyRound className="h-3.5 w-3.5" />
+            {signingIn ? 'Signing in...' : 'Sign in as Demo Operator'}
+          </Button>
+        )}
+        {onRetry && (
+          <Button size="sm" variant="outline" onClick={onRetry}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

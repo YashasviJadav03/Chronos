@@ -5,8 +5,8 @@
 Chronos accepts versioned JSON DAG workflow definitions, schedules dependency-ready tasks across independent workers using `FOR UPDATE SKIP LOCKED` and monotonic **fencing tokens**, recovers from worker crashes without duplicate external side effects, and compensates failed workflows in **reverse topological order**.
 
 ## Live Deployment
+- **Frontend (Vercel)**: https://chronofrontend.vercel.app
 - **Backend API (Render + Neon PostgreSQL 16)**: https://chronos-api-o9z5.onrender.com ([Health Check](https://chronos-api-o9z5.onrender.com/actuator/health))
-- **Frontend (Vercel)**: *Add your `https://*.vercel.app` URL after deploying `frontend/`*
 
 ---
 
