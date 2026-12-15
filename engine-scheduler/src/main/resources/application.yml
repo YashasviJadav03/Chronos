@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: chronos-engine-scheduler
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:chronos}
+    username: ${POSTGRES_USER:chronos}
+    password: ${POSTGRES_PASSWORD:chronos_dev_password}
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    enabled: false
+  kafka:
+    listener:
+      auto-startup: false
+
+chronos:
+  scheduler:
+    tick-ms: ${CHRONOS_SCHEDULER_TICK_MS:1000}

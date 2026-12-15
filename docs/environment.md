@@ -13,8 +13,12 @@ Recorded during initial repository setup (`2026-12-14`). Pin compatible dependen
 - **Maven**: `3.9.6` (Maven wrapper `./mvnw` to be added in Phase 0)
 - **Node.js**: `v22.20.0`
 - **npm**: `11.5.1`
-- **Docker**: `29.5.3` (build `d1c06ef`) — *Daemon was not running during initial check; start Docker Desktop before Phase 0 Compose / Phase 2 Testcontainers.*
+- **Docker**: `29.5.3` (build `d1c06ef`) — *On Windows with Docker Desktop 29.x, Testcontainers requires `DOCKER_HOST=npipe:////./pipe/dockerDesktopLinuxEngine` and `api.version=1.44` (configured in `pom.xml` Failsafe).*
 - **Git**: `2.42.0.windows.2`
 
 ## Pinned Container & Dependency Versions
-*To be populated and pinned after Phase 0 smoke tests (PostgreSQL, Flyway, Spring Boot, React/Vite, Testcontainers, etc.).*
+- **Spring Boot**: `3.4.3`
+- **PostgreSQL (Docker)**: `postgres:16.6-alpine`
+- **Testcontainers BOM**: `1.20.6`
+- **React**: `19.0.0`
+- **Vite**: `6.2.0` (`@vitejs/plugin-react` `4.3.4`)
