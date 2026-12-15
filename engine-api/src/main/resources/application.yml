@@ -29,3 +29,6 @@ management:
       show-details: always
       probes:
         enabled: true
+  health:
+    redis:
+      enabled: ${chronos.ratelimit.enabled:false}
